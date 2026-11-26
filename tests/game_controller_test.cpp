@@ -1240,7 +1240,10 @@ bool is_pool_name(const std::string& name) {
 // No style, and no Shift: or Tilt: label, anywhere the table shows text.
 void expect_no_styles(const TableSnapshot& s) {
     std::vector<std::string> texts;
-    for (const SeatSnapshot& seat : s.seats) texts.push_back(seat.name);
+    for (const SeatSnapshot& seat : s.seats) {
+        texts.push_back(seat.name);
+        EXPECT_FALSE(seat.style.has_value()) << *seat.style;
+    }
     for (const std::string& line : s.action_log) texts.push_back(line);
     for (const PayoutLine& line : s.payouts) texts.push_back(line.name);
     if (s.waiting_on) texts.push_back(*s.waiting_on);
@@ -1331,6 +1334,81 @@ TEST_F(Controller, RandomLineupsCoverEveryStyleInEveryPlace) {
     EXPECT_EQ(places.size(), kRandomPoolKinds.size());
     for (const auto& [style, seats] : places) EXPECT_EQ(seats.size(), 5u) << style;
     EXPECT_GT(lineups.size(), 70u);  // Sessions really draw new tables
+}
+
+// Show styles puts each bot's public style on its seat, matching the end-of-session
+// lineup, and changes nothing else: the same seed plays and logs the same hands.
+TEST_F(Controller, ShowStylesPutsThePublicStyleOnEachSeatAndLeavesPlayAlone) {
+    ControllerOptions plain = options(8);
+    plain.random_personalities = true;
+    plain.log_dir = dir_ / "plain";
+    ControllerOptions shown = plain;
+    shown.log_dir = dir_ / "shown";
+
+    const auto play = [](LocalGameController& c, bool check_styles) {
+        bool over = false;
+        for (int hand = 0; hand < 400 && !over; ++hand) {
+            c.tick(0.0);
+            for (int guard = 0; guard < 500; ++guard) {
+                const TableSnapshot& s = c.snapshot();
+                if (check_styles) {
+                    EXPECT_TRUE(s.show_bot_styles);
+                    EXPECT_FALSE(s.seats[kHeroSeat].style.has_value());
+                    for (int seat = 1; seat < kMaxSeats; ++seat) {
+                        const std::optional<std::string>& style = s.seats[static_cast<std::size_t>(seat)].style;
+                        ASSERT_TRUE(style.has_value());
+                        const std::vector<std::string> all = style_names();
+                        EXPECT_NE(std::find(all.begin(), all.end(), *style), all.end()) << *style;
+                        EXPECT_EQ(style->find(':'), std::string::npos) << *style;  // Never Shift: or Tilt:
+                    }
+                } else {
+                    expect_no_styles(s);
+                }
+                if (s.phase == ControllerPhase::HandComplete || s.phase == ControllerPhase::SessionOver) break;
+                if (s.phase == ControllerPhase::HeroToAct) {
+                    ASSERT_TRUE(c.submit_hero_action(shove(s)));
+                }
+                c.tick(0.0);
+            }
+            const TableSnapshot& s = c.snapshot();
+            if (s.phase == ControllerPhase::SessionOver) {
+                over = true;
+                if (check_styles) {
+                    ASSERT_EQ(s.session.lineup.size(), 5u);
+                    for (int seat = 1; seat < kMaxSeats; ++seat) {
+                        const SeatSnapshot& out = s.seats[static_cast<std::size_t>(seat)];
+                        EXPECT_EQ(s.session.lineup[static_cast<std::size_t>(seat - 1)], out.name + ": " + *out.style);
+                    }
+                }
+            } else {
+                ASSERT_TRUE(c.next_hand());
+            }
+        }
+        EXPECT_TRUE(over);
+    };
+    {
+        LocalGameController a(plain);
+        play(a, false);
+        LocalGameController b(shown);
+        EXPECT_FALSE(b.show_bot_styles());
+        b.set_show_bot_styles(true);
+        play(b, true);
+        b.new_session();  // The option lasts across sessions
+        EXPECT_TRUE(b.snapshot().seats[1].style.has_value());
+    }
+    const auto plain_log = log_without_session_ids(plain.log_dir / "hand_history.jsonl");
+    ASSERT_FALSE(plain_log.empty());
+    const auto shown_log = log_without_session_ids(shown.log_dir / "hand_history.jsonl");
+    ASSERT_GE(shown_log.size(), plain_log.size());
+    EXPECT_EQ(plain_log, std::vector<std::string>(shown_log.begin(), shown_log.begin() + static_cast<std::ptrdiff_t>(plain_log.size())));
+}
+
+// The classic table has no styles to show: its names already are its styles.
+TEST_F(Controller, ShowStylesDoesNothingForTheClassicTable) {
+    LocalGameController c(options(3));
+    c.set_show_bot_styles(true);
+    EXPECT_TRUE(c.snapshot().show_bot_styles);
+    for (const SeatSnapshot& seat : c.snapshot().seats) EXPECT_FALSE(seat.style.has_value());
 }
 
 TEST_F(Controller, RandomStylesStayHiddenUntilTheSessionEndsAndAreLogged) {

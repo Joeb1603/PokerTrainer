@@ -186,6 +186,11 @@ void LocalGameController::set_random_personalities(bool enabled) {
     rebuild_snapshot();
 }
 
+void LocalGameController::set_show_bot_styles(bool show) {
+    show_styles_ = show;
+    rebuild_snapshot();
+}
+
 bool LocalGameController::set_game_setup(const GameSetup& setup) {
     if (validate(setup)) return false;
     pending_setup_ = setup;
@@ -568,6 +573,11 @@ void LocalGameController::rebuild_snapshot() {
         const Seat& s = state.seats[at(seat)];
         SeatSnapshot& out = next.seats[at(seat)];
         out.name = public_names_[at(seat)];
+        // The public style only: bot_kind_name says "Shifter" and "Tilter", never the
+        // Shifter's sub-profile or the Tilter's state.
+        if (show_styles_ && random_active_ && seat != kHeroSeat) {
+            out.style = std::string(bot_kind_name(kinds_[at(seat)]));
+        }
         out.position = state.position_of(seat);
         out.stack = s.stack;
         out.street_bet = finished ? 0 : s.street_bet;  // Chips have moved to the winners
@@ -655,6 +665,7 @@ void LocalGameController::rebuild_snapshot() {
     }
     next.random_personalities = random_pending_;
     next.random_lineup_active = random_active_;
+    next.show_bot_styles = show_styles_;
 
     snapshot_ = std::move(next);
 }

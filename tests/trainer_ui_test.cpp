@@ -40,8 +40,8 @@ constexpr ImVec2 kAdvisorToggle{1037.0f, 97.0f};
 constexpr ImVec2 kSolverToggle{1200.0f, 97.0f};
 // The solver budget slider's two ends (150 px from the sidebar's left), with set_lines()'s
 // hint and the solve running (its rationale moves into a tooltip).
-constexpr ImVec2 kSolverBudgetMin{1030.0f, 364.0f};
-constexpr ImVec2 kSolverBudgetMax{1176.0f, 364.0f};
+constexpr ImVec2 kSolverBudgetMin{1030.0f, 387.0f};
+constexpr ImVec2 kSolverBudgetMax{1176.0f, 387.0f};
 // The "Advice:" selector under the advisor toggle: two rows of two radio buttons.
 constexpr ImVec2 kAdviceBaseline{1095.0f, 120.0f};
 constexpr ImVec2 kAdviceNit{1182.0f, 120.0f};
@@ -49,8 +49,10 @@ constexpr ImVec2 kAdviceStation{1095.0f, 143.0f};
 constexpr ImVec2 kAdviceManiac{1182.0f, 143.0f};
 // The "Random personalities" checkbox, on its own row under the selector.
 constexpr ImVec2 kRandomPersonalities{1060.0f, 166.0f};
+// The "Show styles" checkbox, on its own row under that.
+constexpr ImVec2 kShowStyles{1060.0f, 189.0f};
 // The "Versus types" Station row, with set_lines()'s hint (its one-line rationale).
-constexpr ImVec2 kVersusStation{1040.0f, 337.0f};
+constexpr ImVec2 kVersusStation{1040.0f, 360.0f};
 // The tournament clock's Pause button, third line of the felt's top-left corner.
 constexpr ImVec2 kPauseClock{40.0f, 68.0f};
 
@@ -101,6 +103,11 @@ public:
         table.random_personalities = enabled;
     }
     bool random_personalities() const override { return table.random_personalities; }
+    void set_show_bot_styles(bool show) override {
+        style_requests.push_back(show);
+        table.show_bot_styles = show;
+    }
+    bool show_bot_styles() const override { return table.show_bot_styles; }
     bool set_game_setup(const GameSetup& setup) override {
         setups.push_back(setup);
         setup_ = setup;
@@ -115,6 +122,7 @@ public:
     bool solver_on = false;
     int solver_budget = 8000;
     std::vector<bool> random_requests;
+    std::vector<bool> style_requests;
 };
 
 class UiTest : public ::testing::Test {
@@ -949,6 +957,27 @@ TEST_F(UiTest, TheLineupIsShownOnlyWhenTheSessionIsOver) {
               std::string::npos)
         << text;
     EXPECT_TRUE(console_button_is(kNextHand, "Start New Game"));  // The buttons stay put
+}
+
+TEST_F(UiTest, ShowStylesNeedsARandomLineupAndDrawsEachSeatsStyle) {
+    EXPECT_TRUE(sidebar_item_is(kShowStyles, "Show styles"));
+    click(kShowStyles);  // Disabled with the classic table
+    EXPECT_TRUE(fake_.style_requests.empty());
+
+    fake_.table.random_lineup_active = true;
+    fake_.table.random_personalities = true;
+    click(kShowStyles);
+    ASSERT_EQ(fake_.style_requests, std::vector<bool>{true});
+
+    // A seat with a style draws it on the table (draw-list text, so only drawn here).
+    fake_.table.seats[1].name = "Marta";
+    fake_.table.seats[1].style = "LAG";
+    fake_.table.seats[2].status = SeatStatus::Folded;
+    fake_.table.seats[2].style = "Shifter";
+    frame();
+
+    click(kShowStyles);
+    EXPECT_EQ(fake_.style_requests, (std::vector<bool>{true, false}));
 }
 
 // --- New Game screen and tournament display ---------------------------------------

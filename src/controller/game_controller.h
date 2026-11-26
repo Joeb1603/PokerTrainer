@@ -35,6 +35,9 @@ struct SeatSnapshot {
     std::optional<std::array<Card, 5>> shown_five;  // Its best five cards, most significant first
     int won = 0;                            // Chips won from pots in the finished hand
     bool revealed_after_fold = false;       // visible_hole is folded cards: Hero's always, a bot's on request
+    // A random lineup's public style (e.g. "LAG", "Shifter", "Tilter"), only while
+    // show_bot_styles is on. Never a Shifter's sub-profile or a Tilter's state.
+    std::optional<std::string> style;
 };
 
 struct PayoutLine {
@@ -132,6 +135,8 @@ struct TableSnapshot {
     // whether the current session's bots were drawn at random.
     bool random_personalities = false;
     bool random_lineup_active = false;
+    // Whether each bot's style is shown on its seat in a random lineup (SeatSnapshot::style).
+    bool show_bot_styles = false;
 
     std::vector<std::string> action_log;       // This hand, oldest first
     std::vector<HeroMistake> hand_mistakes;    // Noted so far in this hand
@@ -203,10 +208,17 @@ public:
     virtual int solver_budget_ms() const = 0;
 
     // Random personalities: from the next new_session(), the five bots get styles drawn
-    // from a wider pool, random names and random places. The table shows only names;
-    // the styles appear in the hand log and in session.lineup once the session is over.
+    // from a wider pool, random names and random places. The table shows only names,
+    // unless set_show_bot_styles is on; the styles appear in the hand log and in
+    // session.lineup once the session is over.
     virtual void set_random_personalities(bool enabled) = 0;
     virtual bool random_personalities() const = 0;
+
+    // Shows each bot's public style on its seat while a random lineup is in play
+    // (SeatSnapshot::style). A display option: logs and play are unchanged, and the
+    // advisor and solver never see it. Applies at once and lasts across sessions.
+    virtual void set_show_bot_styles(bool show) = 0;
+    virtual bool show_bot_styles() const = 0;
 };
 
 }  // namespace poker

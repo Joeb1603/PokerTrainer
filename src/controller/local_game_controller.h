@@ -85,6 +85,8 @@ public:
     int solver_budget_ms() const override { return solver_budget_ms_; }
     void set_random_personalities(bool enabled) override;
     bool random_personalities() const override { return random_pending_; }
+    void set_show_bot_styles(bool show) override;
+    bool show_bot_styles() const override { return show_styles_; }
     [[nodiscard]] bool set_game_setup(const GameSetup& setup) override;
     const GameSetup& game_setup() const override { return pending_setup_; }
     void set_clock_paused(bool paused) override;
@@ -143,6 +145,7 @@ private:
     double bot_timer_ms_ = 0.0;
     bool early_fold_armed_ = false;
     bool bots_revealed_ = false;
+    bool show_styles_ = false;
     std::optional<std::string> log_error_;
 
     HardwareInfo hardware_;

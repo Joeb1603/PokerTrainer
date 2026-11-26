@@ -24,6 +24,7 @@
 //                           pots), showdown, flop (Hero to act with a board), bust,
 //                           or folded (Hero folds a hand that goes on; bots then pause)
 //   --reveal                With --auto-shove, reveal the bots' hands at the held screen
+//   --show-styles           Start with "Show styles" on (a random lineup's styles on its seats)
 //   --bot-delay MS          Start with this bot delay, to hold a "waiting" screen
 //   --advice TYPE           Start the "Advice:" selector on baseline, nit, station or maniac
 //   --hover X,Y             Hold the ImGui mouse at window point X,Y, to show a tooltip
@@ -127,6 +128,7 @@ struct Arguments {
     std::optional<long> exit_after_frames;
     bool auto_shove = false;
     bool reveal = false;
+    bool show_styles = false;
     std::optional<double> bot_delay_ms;
     std::string stop_on;
     poker::Archetype advice = poker::Archetype::Baseline;
@@ -288,6 +290,8 @@ std::optional<Arguments> parse_arguments(int argc, char** argv) {
             arguments.auto_shove = true;
         } else if (arg == "--reveal") {
             arguments.reveal = true;
+        } else if (arg == "--show-styles") {
+            arguments.show_styles = true;
         } else if (arg == "--bot-delay" && i + 1 < argc) {
             arguments.bot_delay_ms = std::strtod(argv[++i], nullptr);
         } else if (arg == "--stop-on" && i + 1 < argc) {
@@ -467,6 +471,7 @@ int run(const Arguments& arguments) {
             bool last_random = random;
             int last_started = 0;
             poker::LocalGameController controller(options);
+            if (arguments.show_styles) controller.set_show_bot_styles(true);
             poker::TrainerUi ui(controller, fonts, scale);
             ui.set_advice_focus(arguments.advice);
 
@@ -507,7 +512,7 @@ int run(const Arguments& arguments) {
 int main(int argc, char** argv) {
     const auto arguments = parse_arguments(argc, argv);
     if (!arguments) {
-        report_fatal("Usage: poker_trainer [--seed N] [--log-dir DIR] [--random-personalities on|off] [--settings PATH] [--mode freezeout|tournament] [--big-blind N] [--stack-bb N] [--level-hands N | --level-minutes N] [--preset standard|turbo|hyper] [--antes none|player|bb] [--skip-setup | --show-setup] [--exit-after-frames N] [--auto-shove] [--stop-on WHAT] [--reveal] [--bot-delay MS] [--advice TYPE] [--hover X,Y] [--size WxH] [--screenshot PATH] [--solver] [--solver-budget MS] [--solver-tier off|river|turn|flop]");
+        report_fatal("Usage: poker_trainer [--seed N] [--log-dir DIR] [--random-personalities on|off] [--settings PATH] [--mode freezeout|tournament] [--big-blind N] [--stack-bb N] [--level-hands N | --level-minutes N] [--preset standard|turbo|hyper] [--antes none|player|bb] [--skip-setup | --show-setup] [--exit-after-frames N] [--auto-shove] [--stop-on WHAT] [--reveal] [--show-styles] [--bot-delay MS] [--advice TYPE] [--hover X,Y] [--size WxH] [--screenshot PATH] [--solver] [--solver-budget MS] [--solver-tier off|river|turn|flop]");
         return 2;
     }
     return run(*arguments);

@@ -210,10 +210,16 @@ void wrapped_tooltip(const char* text) {
     }
 }
 
+constexpr const char* kShowStylesHelp =
+    "Shows each bot's playing style on its seat, for a random lineup. The Shifter shows as \"Shifter\" and the "
+    "Tilter as \"Tilter\", not which way they are playing right now. Only the table changes: the advice and the "
+    "hand log are the same either way.";
+
 constexpr const char* kRandomPersonalitiesHelp =
     "From the next session, the five bots get new names, new places at the table and playing styles drawn from a "
     "wider pool (tight, loose, aggressive, sticky, tricky and more), all different. The table shows only their "
-    "names: work out how each one plays. Their styles are revealed when the session ends, and in the hand log.";
+    "names: work out how each one plays, or tick Show styles. Their styles are revealed when the session ends, and "
+    "in the hand log.";
 
 // Hero mistakes stay on the heuristic model's base_ev (CLAUDE.md section 11).
 constexpr const char* kSolverMistakesNote =
@@ -430,6 +436,11 @@ void TrainerUi::draw_seat(ImDrawList* dl, const SeatSnapshot& seat, int index, c
 
     line_y += name_size + u(4.0f);
     text_at(dl, fonts_.regular, small, {text_x, line_y}, kText, std::to_string(seat.stack));
+    if (seat.style) {
+        // Right-aligned on the stack line, under the position pill.
+        const float style_w = text_size(fonts_.bold, small, *seat.style).x;
+        text_at(dl, fonts_.bold, small, {max.x - style_w - u(8.0f), line_y}, out ? kMuted : kActing, *seat.style);
+    }
     line_y += small + u(3.0f);
 
     std::string status;
@@ -772,6 +783,13 @@ void TrainerUi::draw_random_personalities_toggle() {
         ImGui::TextColored(kMutedText, "(next session)");
         wrapped_tooltip("Takes effect when the next session starts: New Session, or Start New Game after this one.");
     }
+
+    // Always drawn, so the rows below stay put; usable only with a random lineup in play.
+    bool show_styles = controller_.show_bot_styles();
+    ImGui::BeginDisabled(!s.random_lineup_active);
+    if (ImGui::Checkbox("Show styles", &show_styles)) controller_.set_show_bot_styles(show_styles);
+    ImGui::EndDisabled();
+    wrapped_tooltip(kShowStylesHelp);
 }
 
 const AdviceLine* TrainerUi::selected_line(const HintRecommendation& hint) const {
