@@ -837,13 +837,18 @@ void TrainerUi::draw_advisor_body(bool compact) {
                 ImGui::EndGroup();
             };
             stat("Equity", range_equity, "%.1f%%");
-            char equity_tip[96];
-            std::snprintf(equity_tip, sizeof equity_tip, "vs estimated range %.1f%% / vs random hand %.1f%%", range_equity,
-                          hint.equity_pct);
+            char equity_tip[256];
+            std::snprintf(equity_tip, sizeof equity_tip,
+                          "Equity is your expected share of the pot at showdown, including split pots. "
+                          "With the selected advice, your equity against estimated ranges is %.1f%%. "
+                          "Against %s it is %.1f%%.", range_equity, hint.random_hands_label.c_str(), hint.equity_pct);
             wrapped_tooltip(equity_tip);
             stat("Pot odds", hint.pot_odds_pct, "%.1f%%");
+            wrapped_tooltip(hint.pot_odds_help.c_str());
             stat("MDF", hint.mdf_pct, "%.1f%%");
+            wrapped_tooltip(hint.mdf_help.c_str());
             stat("SPR", hint.spr, "%.1f");
+            wrapped_tooltip(hint.spr_help.c_str());
             ImGui::EndTable();
         }
 

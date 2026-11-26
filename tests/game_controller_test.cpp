@@ -920,7 +920,7 @@ TEST_F(Controller, OffModeLogsUnchanged) {
     }
     EXPECT_GE(lines, 30u);
 #if defined(__GLIBCXX__)
-    EXPECT_EQ(hash, 0xb90533e223a1e356ULL) << std::hex << "hash 0x" << hash;
+    EXPECT_EQ(hash, 0x857db30b1de8953bULL) << std::hex << "hash 0x" << hash;
 #else
     GTEST_SKIP() << std::hex << "no pinned value for this standard library; hash 0x" << hash;
 #endif

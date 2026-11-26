@@ -746,12 +746,20 @@ TEST(Advisor, RationaleNamesPositionTierTextureAndNumbers) {
     EXPECT_NE(hint.rationale.find("tier"), std::string::npos) << hint.rationale;
     EXPECT_NE(hint.rationale.find("pot odds"), std::string::npos) << hint.rationale;
     EXPECT_NE(hint.rationale.find("30.0%"), std::string::npos) << hint.rationale;
+    EXPECT_NE(hint.pot_odds_help.find("150 / (350 + 150) = 30.0%"), std::string::npos) << hint.pot_odds_help;
+    EXPECT_NE(hint.mdf_help.find("200 / (200 + 150) = 57.1%"), std::string::npos) << hint.mdf_help;
+    EXPECT_NE(hint.spr_help.find("1750 chips"), std::string::npos) << hint.spr_help;
 
     GameEngine pre = six_max(3, hole("Ac", "Kd"));
     const std::string text = TrainingAdvisor(7, kRollouts).analyze(pre.player_view(3)).rationale;
     EXPECT_NE(text.find("UTG"), std::string::npos) << text;
     EXPECT_NE(text.find("no board"), std::string::npos) << text;
     EXPECT_NE(text.find("premium"), std::string::npos) << text;
+    EXPECT_NE(text.find("against 5 random hands"), std::string::npos) << text;
+
+    ASSERT_TRUE(pre.apply_action({ActionType::Fold, 0}));
+    const auto next = TrainingAdvisor(7, kRollouts).analyze(pre.player_view(4));
+    EXPECT_NE(next.rationale.find("against 4 random hands"), std::string::npos) << next.rationale;
 }
 
 TEST(Advisor, IllegalOptionsAreAbsent) {

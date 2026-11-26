@@ -67,7 +67,7 @@ Bots can't cheat. They decide using a sanitized view of the game that contains n
 
 ### The training advisor
 A toggleable panel that analyzes every decision you face:
-- **The numbers:** your equity against the opponents' estimated ranges, with equity against a random hand (5,000 Monte Carlo rollouts) in its tooltip, plus pot odds, Minimum Defense Frequency (MDF) and Stack-to-Pot Ratio (SPR)
+- **The numbers:** your equity against the opponents' estimated ranges, plus pot odds, Minimum Defense Frequency (MDF) and Stack-to-Pot Ratio (SPR). Hover over each number for an explanation of the current hand. The equity tooltip also shows your equity against one random hand per opponent still in the pot (5,000 Monte Carlo rollouts).
 - **Estimated ranges:** each opponent's range is inferred from the public betting, preflop through the river, using positional charts, answers to 3-bets and 4-bets, and push/fold tables for stacks of 15 BB or less
 - **The options:** estimated EV for folding, checking or calling, raising 25%, 50%, 75% or Pot, and all-in, with a tooltip on each bet or raise showing how often opponents are expected to fold or raise, and your equity when called
 - **The recommendation:** a best action, such as `RAISE to 150 (75% Pot)`

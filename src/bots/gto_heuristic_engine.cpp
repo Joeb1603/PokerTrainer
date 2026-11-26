@@ -271,6 +271,8 @@ PotMath pot_math(const PlayerView& view) {
             const int effective = std::max(0, bet->chips - (math.facing_bet - math.to_call));
             if (effective + bet->pot_before > 0) {
                 math.facing_aggression = true;
+                math.pot_before_aggression = bet->pot_before;
+                math.effective_bet = effective;
                 math.mdf = static_cast<double>(bet->pot_before) / (bet->pot_before + effective);
                 if (bet->pot_before > 0) math.bet_fraction = static_cast<double>(effective) / bet->pot_before;
             }
@@ -285,7 +287,8 @@ PotMath pot_math(const PlayerView& view) {
     }
     const int pot_after_call = math.pot + math.to_call;
     if (pot_after_call > 0) {
-        math.spr = static_cast<double>(std::min(me.stack - math.to_call, deepest_opponent)) / pot_after_call;
+        math.effective_stack = std::min(me.stack - math.to_call, deepest_opponent);
+        math.spr = static_cast<double>(math.effective_stack) / pot_after_call;
     }
     return math;
 }

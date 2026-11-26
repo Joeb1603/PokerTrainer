@@ -60,6 +60,9 @@ struct PotMath {
     int facing_bet = 0;    // Chips needed to match the bet, not capped
     int pot = 0;           // Everything in the middle now
     int contestable = 0;   // The part of `pot` a call can win: excess over a short call comes back
+    int pot_before_aggression = 0;
+    int effective_bet = 0;    // Chips added by the aggressor that Hero can match
+    int effective_stack = 0;  // Chips still available to play after calling
     double pot_odds = 0.0;
     bool facing_aggression = false;  // A bet or raise this street, not just the blinds
     // Bet is the last aggressor's chips added, cut to what this stack can match, and

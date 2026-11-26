@@ -1310,10 +1310,40 @@ HintRecommendation TrainingAdvisor::analyze(const PlayerView& view) const {
 
     HintRecommendation hint;
     hint.equity_pct = d.equity * 100.0;
+    hint.random_hands_label = opponents == 1 ? "a random hand" : std::to_string(opponents) + " random hands";
     hint.range_equity_pct = base.range_equity * 100.0;
     hint.pot_odds_pct = math.pot_odds * 100.0;
     hint.mdf_pct = math.mdf * 100.0;
     hint.spr = math.spr;
+
+    char help[384];
+    if (math.to_call > 0) {
+        std::snprintf(help, sizeof help,
+                      "Calling costs %d chips. The pot you can win already holds %d. "
+                      "If there is no more betting, your break-even share is %d / (%d + %d) = %.1f%%.",
+                      math.to_call, math.contestable, math.to_call, math.contestable, math.to_call, hint.pot_odds_pct);
+        hint.pot_odds_help = help;
+    } else {
+        hint.pot_odds_help = "You can check for free, so the share of the pot you need to break even is 0%.";
+    }
+    if (math.facing_aggression) {
+        std::snprintf(help, sizeof help,
+                      "Minimum defense frequency is a heads-up benchmark for how often to call or raise "
+                      "to keep a pure bluff from profiting from folds alone. With %d in the pot before the bet "
+                      "and %d chips effectively risked, MDF is %d / (%d + %d) = %.1f%%.",
+                      math.pot_before_aggression, math.effective_bet, math.pot_before_aggression,
+                      math.pot_before_aggression, math.effective_bet, hint.mdf_pct);
+        hint.mdf_help = help;
+    } else {
+        hint.mdf_help = "Minimum defense frequency applies when facing a bet or raise. "
+                        "The trainer displays 100% by default when there is no such bet to defend against.";
+    }
+    std::snprintf(help, sizeof help,
+                  "Stack-to-pot ratio measures how much is left to play relative to the pot. "
+                  "After matching the current bet, the smaller of your stack and the deepest active opponent's "
+                  "stack is %d chips. Dividing by the pot of %d gives an SPR of %.1f.",
+                  math.effective_stack, math.pot + math.to_call, hint.spr);
+    hint.spr_help = help;
     hint.ev = base.ev;
     hint.base_ev = base.base_ev;
     for (std::size_t i = 0; i < kLadder.size(); ++i) hint.*kLadder[i].to = base.tos[i];
@@ -1340,17 +1370,17 @@ HintRecommendation TrainingAdvisor::analyze(const PlayerView& view) const {
     char numbers[200];
     if (math.to_call > 0 && !math.facing_aggression) {
         std::snprintf(numbers, sizeof numbers,
-                      "%.1f%% equity against the estimated range (%.1f%% against a random hand) versus %.1f%% pot odds",
-                      hint.range_equity_pct, hint.equity_pct, hint.pot_odds_pct);
+                      "%.1f%% equity against the estimated range (%.1f%% against %s) versus %.1f%% pot odds",
+                      hint.range_equity_pct, hint.equity_pct, hint.random_hands_label.c_str(), hint.pot_odds_pct);
     } else if (math.to_call > 0) {
         std::snprintf(numbers, sizeof numbers,
-                      "%.1f%% equity against the estimated range (%.1f%% against a random hand) versus %.1f%% pot "
-                      "odds (MDF %.1f%%)",
-                      hint.range_equity_pct, hint.equity_pct, hint.pot_odds_pct, hint.mdf_pct);
+                      "%.1f%% equity against the estimated range (%.1f%% against %s) versus %.1f%% pot odds (MDF %.1f%%)",
+                      hint.range_equity_pct, hint.equity_pct, hint.random_hands_label.c_str(), hint.pot_odds_pct,
+                      hint.mdf_pct);
     } else {
         std::snprintf(numbers, sizeof numbers,
-                      "%.1f%% equity against the estimated range (%.1f%% against a random hand) with nothing to call",
-                      hint.range_equity_pct, hint.equity_pct);
+                      "%.1f%% equity against the estimated range (%.1f%% against %s) with nothing to call",
+                      hint.range_equity_pct, hint.equity_pct, hint.random_hands_label.c_str());
     }
     // A fold above the price must say why, or the numbers appear to argue against it.
     std::string verdict = base.label + " has the highest estimated EV.";

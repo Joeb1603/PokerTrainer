@@ -74,7 +74,11 @@ struct HintRecommendation {
     // Against Nit, Station and Maniac, in that order; empty when
     // AdvisorOptions::archetype_lines is off. The fields above are Baseline's.
     std::array<std::optional<AdviceLine>, 3> versus;
+    std::string pot_odds_help;
+    std::string mdf_help;
+    std::string spr_help;
     std::string rationale;
+    std::string random_hands_label;  // Opponents sampled for equity_pct, e.g. "5 random hands"
 };
 
 struct AdvisorOptions {
