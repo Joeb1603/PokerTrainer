@@ -52,8 +52,12 @@ TEST_F(AppSettingsTest, RoundTripsAndKeepsOtherKeys) {
     ASSERT_TRUE(save_app_settings(file(), AppSettings{.random_personalities = true}));
     EXPECT_TRUE(load_app_settings(file()).random_personalities);
 
-    std::ifstream in(file());
-    const nlohmann::json saved = nlohmann::json::parse(in);
+    nlohmann::json saved;
+    {
+        // Closed before the next save: Windows can't rename over an open file.
+        std::ifstream in(file());
+        saved = nlohmann::json::parse(in);
+    }
     EXPECT_EQ(saved["theme"], "dark");
     EXPECT_EQ(saved["volume"], 3);
     EXPECT_FALSE(fs::exists(dir_ / "settings.json.tmp"));
