@@ -2,13 +2,13 @@
 
 **Sharpen your 6-max No-Limit Hold'em against five very different opponents, with a training advisor at your side.**
 
-PokerTrainer is a standalone Windows desktop app. You play a freezeout against five AI bots while the advisor breaks down the odds at every decision. It also flags your costliest mistakes and logs each hand in a format that's easy to review later.
+PokerTrainer is a standalone Windows desktop app. You play against five AI bots while the advisor breaks down the odds at every decision. It also flags your costliest mistakes and logs each hand in a format that's easy to review later.
 
 ## Download and play
 
 1. Download `poker_trainer.exe` from the [latest release](https://github.com/Joeb1603/PokerTrainer/releases/latest).
 2. Run it. There's nothing to install, and no extra runtimes are needed.
-3. Play. Each game starts at 2,000 chips (100 BB) with 10/20 blinds and no re-buys.
+3. Play a six-seat game with no rebuys. The default starting stack is 2,000 chips (100 big blinds) at blinds of 10/20.
 
 Hand logs are saved to a `logs` folder inside the folder you launch the app from, so run it from somewhere you can write files.
 
@@ -17,6 +17,17 @@ The executable isn't code-signed, so Windows SmartScreen may warn you the first 
 **Requirements:** Windows and a graphics driver supporting OpenGL 3.0. Built and tested on Windows 11.
 
 ## Features
+
+The features below describe the current `main` branch. For the downloadable Windows executable, check the notes on its release page.
+
+### Starting a game
+
+On the **New Game** screen, choose the starting big blind, stack size in big blinds, and whether to randomize bot personalities.
+
+- **Freezeout** keeps the blinds fixed throughout the session.
+- **Tournament** raises the blinds after a chosen number of hands or minutes. Pick Standard, Turbo, or Hyper, or edit individual levels. You can enable per-player antes or a big-blind ante. The table shows the current and upcoming levels, and blind increases take effect when the next hand starts.
+
+During play, **New Session** opens the setup screen. **Cancel** resumes the current game. **Start** begins a new session and discards any unfinished hand.
 
 ### The table
 - 6-max table with Hero at the bottom center, rendered with Dear ImGui and GLFW
@@ -48,7 +59,7 @@ The executable isn't code-signed, so Windows SmartScreen may warn you the first 
 | **Shifter** | Secretly becomes one of the other four at the start of each hand |
 
 #### Random personalities
-Tick **Random personalities** in the sidebar and, from the next session, the five bots get new first names, new places at the table and five different playing styles, drawn from a pool of 13: the five above plus these eight.
+Enable **Random personalities** during setup, or tick it in the sidebar for the next session. At the start of that session, the five bots get new first names, new places at the table and five different playing styles, drawn from a pool of 13: the five above plus these eight.
 
 | Style | How it plays |
 |---|---|
@@ -97,15 +108,13 @@ It's an approximate solver: simplified bet sizes, assumed ranges, and a time lim
 Both logs are JSONL, with one compact JSON object per line, so they're easy to analyze with scripts or paste into an LLM.
 
 - `hand_history.jsonl` records every completed hand, including posted blinds, streets, actions and winners
-- A separate session log summarizes each game, and a shared `session_id` links hands to their session
+- `session_summary.jsonl` summarizes each game. Tournament summaries also include the blind schedule, level reached and finishing place when available. A shared `session_id` links hands to their session.
 - When your choice falls at least 1 BB of estimated EV short of the advisor's recommendation, the hand's `hero_mistakes` entry records your equity, the pot odds, the recommended action and the rationale
 
 ## Known limitations
 
 - When betting is closed by an all-in, the remaining board cards appear together rather than street by street.
-- **New Session** resets immediately with no confirmation, and any hand in progress is discarded.
 - If you quit mid-hand, the session's `hands` count can be one higher than the number of logged hands.
-- The range-based advisor and solver mode were developed and tested on Linux; their Windows build and the solver's Windows memory detection haven't been checked yet.
 - Solver mode's full flop solve needs a fast machine with lots of memory and a 120 s budget; shorter budgets use an approximate flop tree without river betting.
 
 ## Build from source
@@ -120,12 +129,18 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-This builds two programs:
+The two main programs are:
 
 - `build\Release\poker_trainer.exe`: the desktop app, which accepts `--seed N` for a repeatable game, `--log-dir DIR` to choose where logs go, `--random-personalities on|off` to set that option for one run, and `--settings PATH` to keep the settings file elsewhere
 - `build\Release\poker_cli.exe`: a headless test harness for the engine, with `--games N`, `--seed S` and `--verbose`
 
-It also builds developer tools: `advisor_bench` (scores the advisor against the solver on the spots in `tools/bench`), `advisor_matchup` (plays the player-type advice lines against the bots), `solver_cli` (runs a single solve), and the generators for the preflop equity and push/fold tables.
+For example, to start a tournament with Turbo blinds advancing every ten hands, run this from the checkout after building on Windows:
+
+```powershell
+.\build\Release\poker_trainer.exe --mode tournament --preset turbo --level-hands 10 --skip-setup
+```
+
+The build also produces developer tools: `advisor_bench` (scores the advisor against the solver on the spots in `tools/bench`), `advisor_matchup` (plays the player-type advice lines against the bots), `solver_cli` (runs a single solve), and the generators for the preflop equity and push/fold tables.
 
 On Linux, install the X11 and OpenGL development packages (for example `libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`), configure with `-DGLFW_BUILD_WAYLAND=OFF -DCMAKE_BUILD_TYPE=Release`, and run the tests under `xvfb-run` if there's no display. Windows is the supported platform; Linux is used for development and testing.
 
@@ -139,7 +154,7 @@ The game logic knows nothing about the GUI. The app talks to it only through `IG
 | `src/engine` | Game state machine, side pots and sanitized player views |
 | `src/equity` | Monte Carlo equity calculator |
 | `src/strategy` | Preflop positional charts and push/fold tables |
-| `src/bots` | Shared heuristic engine and the five personalities |
+| `src/bots` | Shared heuristic engine and bot personalities |
 | `src/range` | Combos, weighted ranges, range equity and the range model |
 | `src/solver` | Discounted CFR postflop solver, betting trees and hardware tiers |
 | `src/advisor` | Training advisor and its preflop charts |
