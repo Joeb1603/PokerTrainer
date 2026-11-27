@@ -18,14 +18,14 @@ The executable isn't code-signed, so Windows SmartScreen may warn you the first 
 
 ## Features
 
-The features below describe the current `main` branch. For the downloadable Windows executable, check the notes on its release page.
+The downloadable [Windows release v1.2.0](https://github.com/Joeb1603/PokerTrainer/releases/tag/v1.2.0) includes the classic five bots, range-based advice, advice against player types and solver mode. Build [the current source](#build-from-source) for the New Game screen, tournaments and antes, random personalities with optional style labels, showdown and folded-card improvements, and the hand-specific explanations for advisor metrics. The sections below describe that source build.
 
 ### Starting a game
 
 On the **New Game** screen, choose the starting big blind, stack size in big blinds, and whether to randomize bot personalities.
 
 - **Freezeout** keeps the blinds fixed throughout the session.
-- **Tournament** raises the blinds after a chosen number of hands or minutes. Pick Standard, Turbo, or Hyper, or edit individual levels. You can enable per-player antes or a big-blind ante. The table shows the current and upcoming levels, and blind increases take effect when the next hand starts.
+- **Tournament** raises the blinds after a chosen number of hands or minutes. Pick Standard, Turbo, or Hyper, or edit individual levels. You can enable per-player antes or a big-blind ante. The table shows the current and upcoming levels, and blind increases take effect when the next hand starts. With timed levels, use **Pause clock** to hold the current level.
 
 During play, **New Session** opens the setup screen. **Cancel** resumes the current game. **Start** begins a new session and discards any unfinished hand.
 
@@ -35,11 +35,12 @@ During play, **New Session** opens the setup screen. **Cancel** resumes the curr
 - Live main and side pot display, showing who is eligible for each pot
 - Fold, check, call, bet, raise and all-in controls, with a raise slider and quick-bet sizes (Min, 25%, 50%, 75%, Pot, All-In) that match the advisor's sizes, and the bet shown as a percentage of the pot
 - Your current hand named from the flop onward, such as `Two Pair, Aces and Kings`
-- **Play GTO** button that plays the advice you have selected in one click: the Baseline advice, a player-type line, or a converged solve in solver mode
+- **Play GTO** plays the Baseline recommendation in one click. Selecting a player-type line changes the button to **Play vs Nit**, **Play vs Station** or **Play vs Maniac**.
 - **Fold Early** button that skips the wait: bots act without their delay, and you fold when action reaches you, unless you could check for free
 - Adjustable bot speed or instant play, and a pause after each hand (press **Space** or click **Next Hand**)
 - **Reveal Bot Hands** button at the end of a hand, including bots that folded
 - Your own cards stay on the table, dimmed, after you fold, for the rest of the hand
+- At showdown, the table lists the ranks of the best five cards for each hand that reaches showdown. Payouts identify split pots and explain when a kicker decided the winner.
 
 ### The poker engine
 - Fisher-Yates shuffle, implemented directly in the deck code
@@ -72,7 +73,9 @@ Enable **Random personalities** during setup, or tick it in the sidebar for the 
 | **Bully** | Opens to 3.5 BB, 3-bets big and overbets, up to twice the pot on the river |
 | **Tilter** | Plays like the TAG, until it loses 30 BB in a hand: then plays like the Maniac for eight hands |
 
-The table shows only their names, so working out who is who is part of the training. The styles are revealed when the session ends and in the hand log, where each bot is labelled `Name:Style` (for example `Marta:LAG`). The setting is remembered in `poker_trainer_settings.json`, next to the `logs` folder. With it off, the table is the classic five, exactly as before.
+By default, the table shows each bot’s name and hides its style so you can practice reading it. With a random lineup in play, tick **Show styles** in the sidebar to see each bot’s style beside its stack. The Shifter and Tilter labels show their public personalities and keep their current behavior hidden.
+
+The session summary reveals the lineup, and the hand log labels each bot with its name and style (for example, `Marta:LAG`). The app remembers your game setup and **Random personalities** preference in `poker_trainer_settings.json`.
 
 Bots can't cheat. They decide using a sanitized view of the game that contains no opponent hole cards.
 
@@ -100,7 +103,7 @@ An optional **Solver mode** checkbox runs an equilibrium solver (Discounted CFR)
 | Turn | 4 threads, 4 GB free | turn and river, plus an approximate flop (no river betting) |
 | Flop | 8 threads, 8 GB free | the full flop tree too, when it fits in memory and the budget is 120 s |
 
-Preflop and multiway pots, and spots where your opponent is all-in, keep the heuristic advice with a note saying why. **Play GTO** follows the solver only with the Baseline advice selected and once a solve is close enough to converged (within three times its target exploitability); otherwise it plays the heuristic advice.
+Preflop and multiway pots, and spots where your opponent is all-in, keep the heuristic advice with a note saying why. **Play GTO** follows the solver when the advisor is visible, Baseline is selected, and the finished solve is close enough to converged (within three times its target exploitability); otherwise it plays the heuristic advice.
 
 It's an approximate solver: simplified bet sizes, assumed ranges, and a time limit. Treat its output as a guide, not the true equilibrium.
 
@@ -109,12 +112,13 @@ Both logs are JSONL, with one compact JSON object per line, so they're easy to a
 
 - `hand_history.jsonl` records every completed hand, including posted blinds, streets, actions and winners
 - `session_summary.jsonl` summarizes each game. Tournament summaries also include the blind schedule, level reached and finishing place when available. A shared `session_id` links hands to their session.
-- When your choice falls at least 1 BB of estimated EV short of the advisor's recommendation, the hand's `hero_mistakes` entry records your equity, the pot odds, the recommended action and the rationale
+- When your choice falls at least 1 BB of estimated EV short of the advisor's recommendation, the sidebar flags the street, your action and the Baseline recommendation. The hand’s `hero_mistakes` entry records the equity, pot odds and rationale. Folding when you could check for free is also flagged.
 
 ## Known limitations
 
 - When betting is closed by an all-in, the remaining board cards appear together rather than street by street.
 - If you quit mid-hand, the session's `hands` count can be one higher than the number of logged hands.
+- In tournaments, pot odds and short-stack push/fold advice account for antes. Opening and 3-bet charts still assume a game without antes.
 - Solver mode's full flop solve needs a fast machine with lots of memory and a 120 s budget; shorter budgets use an approximate flop tree without river betting.
 
 ## Build from source
@@ -131,7 +135,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 The two main programs are:
 
-- `build\Release\poker_trainer.exe`: the desktop app, which accepts `--seed N` for a repeatable game, `--log-dir DIR` to choose where logs go, `--random-personalities on|off` to set that option for one run, and `--settings PATH` to keep the settings file elsewhere
+- `build\Release\poker_trainer.exe`: the desktop app, which accepts `--seed N` for a repeatable game, `--log-dir DIR` to choose where logs go, `--random-personalities on|off` to set that option for one run, `--show-styles` to start with style labels visible for a random lineup, and `--settings PATH` to keep the settings file elsewhere
 - `build\Release\poker_cli.exe`: a headless test harness for the engine, with `--games N`, `--seed S` and `--verbose`
 
 For example, to start a tournament with Turbo blinds advancing every ten hands, run this from the checkout after building on Windows:
