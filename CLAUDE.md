@@ -269,8 +269,12 @@ ctest --test-dir build -C Release --output-on-failure -j 8
 
 ## 13. Working Preferences
 
-- Commit or push only when asked. Plans often say to commit locally and not push.
-- Work directly on `main`. Don't create feature branches or pull requests, even if a session starts on another branch: switch to `main` first and push there.
+- Deliver changes through a pull request to `main`, from the session's branch. Don't push to `main` directly. Being asked to make a change covers committing, pushing the branch and opening its pull request, unless the request or plan says to keep it local.
+- **Every pull request gets two reviews** before it is merged:
+  - **Codex** reviews it when it is opened. After pushing fixes, ask again with an `@codex review` comment.
+  - **Claude:** run the `/code-review` skill on the pull request as well.
+  - Check each finding against the code. Fix the real ones and get another review, or reply on the thread with the reason if you disagree and see what the reviewer says back.
+- Merge the pull request yourself once both reviews have nothing open on its latest commit and CI passes, then tell the user.
 - When asked to analyze or plan, don't implement until told to go ahead.
 - **Plans** cover every task asked for, split large tasks into subtasks where that helps, and give each task or subtask an effort level. Usage isn't a concern, so set each level as high as will help.
   - Ask all questions while planning. Once the plan is approved, the user is hands off: finish every task without stopping to ask, unless a real blocker appears.
