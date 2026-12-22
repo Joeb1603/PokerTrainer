@@ -82,5 +82,5 @@ jobs:
         run: |
           notes=".github/release-notes/${TAG}.md"
           test -f "$notes" || { echo "Missing $notes"; exit 1; }
-          gh release create "$TAG" dist/poker_trainer.exe \
+          gh release create "$TAG" dist/poker_trainer.exe THIRD_PARTY_NOTICES.md \
             --title "$TITLE" --notes-file "$notes" --target "$GITHUB_SHA"
