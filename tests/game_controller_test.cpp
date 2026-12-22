@@ -920,7 +920,9 @@ TEST_F(Controller, OffModeLogsUnchanged) {
     }
     EXPECT_GE(lines, 30u);
 #if defined(__GLIBCXX__)
-    EXPECT_EQ(hash, 0x857db30b1de8953bULL) << std::hex << "hash 0x" << hash;
+    // Re-pinned for the bot changes listed at Golden.ClassicBotsDecideAsBefore, not for
+    // any change to the log format.
+    EXPECT_EQ(hash, 0x6dfd0348f7f1bb93ULL) << std::hex << "hash 0x" << hash;
 #else
     GTEST_SKIP() << std::hex << "no pinned value for this standard library; hash 0x" << hash;
 #endif

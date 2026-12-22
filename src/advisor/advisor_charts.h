@@ -28,8 +28,12 @@ namespace poker {
 //                price here depends on Hero's stack: a 10 BB Hero needs about 44%
 //                against a 100 BB jam from the BTN, a 3 BB Hero about 31%.
 //   Facing a     As the opener: vs_three_bet_ranges(Hero, 3-bettor). Anyone else (a
-//   3-bet        cold caller squeezed, a player yet to act) uses the bots'
-//                non-positional vs_three_bet_response, as does a 3-bet that commits.
+//   3-bet        cold caller squeezed) uses the bots' non-positional
+//                vs_three_bet_response, or, with no chips in by choice,
+//                cold_vs_three_bet_response. A 3-bet that commits uses
+//                vs_four_bet_response.
+//   All-in       With no raise and everyone else all in, calls (calls_all_in_blinds).
+//   blinds
 //   Facing a     As the 3-bettor: vs_four_bet_ranges(Hero, 4-bettor), committing or
 //   4-bet        not, since the table is for the usual 4-bet, which commits at 100 BB.
 //                Anyone else, and every later raise, uses vs_four_bet_response.

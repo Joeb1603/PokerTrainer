@@ -377,6 +377,7 @@ RaiseValue raise_value(const PlayerView& view, const RaiseInputs& in, int to) {
             spot.villain_limped = ((in.limpers >> i) & 1u) != 0;
             // The opener facing Hero's 3-bet, or the 3-bettor facing Hero's 4-bet.
             spot.villain_raised_last = levels_after >= 2 && in.pre.level_seat(levels_after - 1) == i;
+            spot.villain_cold = !entered_preflop(view, i);
             if (commits && view.big_blind > 0) {
                 spot.all_in_bb = static_cast<double>(std::min(hero_start, s.stack + s.total_bet)) / view.big_blind;
                 spot.dead_bb = static_cast<double>(view.dead_money()) / view.big_blind;
@@ -597,6 +598,7 @@ std::optional<CallValue> call_value(const PlayerView& view, const PotMath& math,
                 preflop.villain = *s.position;
                 preflop.villain_limped = p.limped;
                 preflop.villain_raised_last = spot.below_last_level == p.index;
+                preflop.villain_cold = !entered_preflop(view, p.index);
                 if (spot.commits && view.big_blind > 0) {
                     preflop.all_in_bb = static_cast<double>(std::min(spot.committed, s.stack + s.total_bet)) / view.big_blind;
                     preflop.dead_bb = static_cast<double>(view.dead_money()) / view.big_blind;
@@ -966,7 +968,7 @@ LineResult evaluate_line(const Decision& d, RangeEquities& equities, const Arche
             const double model = called ? called->ev : layered_equity * (math.contestable + math.to_call) - math.to_call;
             const double ev = model + prior(PreflopResponse::Call, math.to_call);
             r.ev.check_call = ev;
-            consider(ev, {ActionType::Call, 0}, "CALL " + std::to_string(math.to_call));
+            consider(ev, {ActionType::Call, 0}, "CALL " + std::to_string(legal.call_amount));
         }
     }
 
@@ -1317,12 +1319,17 @@ HintRecommendation TrainingAdvisor::analyze(const PlayerView& view) const {
     hint.spr = math.spr;
 
     char help[384];
+    const int legal_call = view.legal.allows(ActionType::Call) ? view.legal.call_amount : 0;
     if (math.to_call > 0) {
         std::snprintf(help, sizeof help,
                       "Calling costs %d chips. The pot you can win already holds %d. "
                       "If there is no more betting, your break-even share is %d / (%d + %d) = %.1f%%.",
                       math.to_call, math.contestable, math.to_call, math.contestable, math.to_call, hint.pot_odds_pct);
         hint.pot_odds_help = help;
+        if (legal_call > math.to_call) {
+            hint.pot_odds_help += " The other " + std::to_string(legal_call - math.to_call) +
+                                  " of the " + std::to_string(legal_call) + " come straight back: nobody can match them.";
+        }
     } else {
         hint.pot_odds_help = "You can check for free, so the share of the pot you need to break even is 0%.";
     }

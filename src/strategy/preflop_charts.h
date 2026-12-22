@@ -124,6 +124,12 @@ const VsRaiseRanges& advisor_vs_open_ranges(Position hero, Position opener, int 
 PreflopResponse vs_three_bet_response(HandClass hand);
 PreflopResponse vs_four_bet_response(HandClass hand);
 
+// Facing an open and a 3-bet with no chips in by choice (a blind, or a player yet to
+// act): two players have shown strength, and nothing invested earns a discount, so
+// this is far tighter than the opener's answer: 4-bet QQ+ and AK, call JJ, TT and AQs.
+// Judgement, in the style of published charts. The bots and the advisor both use it.
+PreflopResponse cold_vs_three_bet_response(HandClass hand);
+
 // The opener's answer to a 3-bet, by position, at 100 BB 6-max with an open to
 // 2.5 BB and a 3-bet to about 3x in position or 3.5-4x from the blinds: `raise`
 // is the 4-bet, `call` the flat. Every hand in either set is in the opener's own

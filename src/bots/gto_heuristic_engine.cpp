@@ -250,14 +250,51 @@ bool is_nutted(const HandRead& read, std::span<const Card> board) {
     return true;
 }
 
+namespace {
+
+// The chips of a call that somebody can win: `call` less whatever is returned because
+// every opponent left is all in for less.
+int contested_call(const PlayerView& view, int call) {
+    const int mine = view.seats[view.seat].total_bet;
+    int deepest = 0;
+    for (int seat = 0; seat < kMaxSeats; ++seat) {
+        const PublicSeat& s = view.seats[seat];
+        if (seat == view.seat) continue;
+        if (s.status == SeatStatus::Active) return call;  // Can still match all of it
+        if (s.status == SeatStatus::AllIn) deepest = std::max(deepest, s.total_bet);
+    }
+    return deepest > mine ? std::min(call, deepest - mine) : call;
+}
+
+}  // namespace
+
+bool entered_preflop(const PlayerView& view, int seat) {
+    return std::any_of(view.actions.begin(), view.actions.end(), [seat](const ActionRecord& a) {
+        return a.seat == seat && a.street == Street::Preflop && (a.type == ActionType::Call || a.type == ActionType::Raise);
+    });
+}
+
+bool calls_all_in_blinds(const PlayerView& view) {
+    if (view.street != Street::Preflop || !view.legal.allows(ActionType::Call)) return false;
+    if (count_preflop(view, ActionType::Raise) > 0) return false;
+    bool all_in = false;
+    for (int seat = 0; seat < kMaxSeats; ++seat) {
+        if (seat == view.seat) continue;
+        if (view.seats[seat].status == SeatStatus::Active) return false;
+        all_in = all_in || view.seats[seat].status == SeatStatus::AllIn;
+    }
+    return all_in;
+}
+
 PotMath pot_math(const PlayerView& view) {
     PotMath math;
     const PublicSeat& me = view.seats[view.seat];
     math.pot = view.total_pot;
     math.facing_bet = std::max(0, view.current_bet - me.street_bet);
-    math.to_call = std::min(math.facing_bet, me.stack);
+    const int call = std::min(math.facing_bet, me.stack);
+    math.to_call = contested_call(view, call);
 
-    const int my_total_after_call = me.total_bet + math.to_call;
+    const int my_total_after_call = me.total_bet + call;
     for (const PublicSeat& s : view.seats) math.contestable += std::min(s.total_bet, my_total_after_call);
     math.contestable += view.dead_money();  // Antes: in every pot this seat can win
 
@@ -268,7 +305,7 @@ PotMath pot_math(const PlayerView& view) {
         // Blinds alone are not a bet anybody chose, so there is no MDF to report.
         if (const auto bet = last_aggression(view)) {
             // Chips the stack cannot match are not part of the bet this seat faces.
-            const int effective = std::max(0, bet->chips - (math.facing_bet - math.to_call));
+            const int effective = std::max(0, bet->chips - (math.facing_bet - call));
             if (effective + bet->pot_before > 0) {
                 math.facing_aggression = true;
                 math.pot_before_aggression = bet->pot_before;
@@ -295,7 +332,8 @@ PotMath pot_math(const PlayerView& view) {
 
 std::vector<PotLayer> pot_layers(const PlayerView& view) {
     const PublicSeat& me = view.seats[view.seat];
-    const int my_total = me.total_bet + std::min(std::max(0, view.current_bet - me.street_bet), me.stack);
+    const int call = std::min(std::max(0, view.current_bet - me.street_bet), me.stack);
+    const int my_total = me.total_bet + contested_call(view, call);
 
     std::vector<int> levels{my_total};
     for (int seat = 0; seat < kMaxSeats; ++seat) {
@@ -329,6 +367,14 @@ std::vector<PotLayer> pot_layers(const PlayerView& view) {
         if (layer.amount > 0) layers.push_back(layer);
         previous = level;
     }
+    // Where every opponent left is all in for less than somebody who folded, the folded
+    // chips above them are this seat's for calling.
+    int uncontested = 0;
+    for (int seat = 0; seat < kMaxSeats; ++seat) {
+        const int total = seat == view.seat ? 0 : view.seats[seat].total_bet;
+        uncontested += std::min(total, me.total_bet + call) - std::min(total, my_total);
+    }
+    if (uncontested > 0) layers.push_back(PotLayer{.amount = uncontested});
     // Antes are dead money in the main pot. (A player all in from the ante alone
     // contests only the antes; that small side layer is not modelled.)
     if (!layers.empty()) layers.front().amount += view.dead_money();
@@ -450,6 +496,8 @@ PersonalityProfile gto_profile(int rollouts) {
     p.preflop_style = PreflopStyle::PositionalCharts;
     p.balanced = true;
     p.bet_pressure_discount = kGtoBetPressureDiscount;
+    p.slowplay_freq = kGtoSlowplayFreq;
+    p.defends_overbets_at_mdf = true;
     p.rollouts = rollouts;
     return p;
 }
@@ -598,7 +646,9 @@ Action GtoHeuristicEngine::decide(const PlayerView& view, std::mt19937_64& rng) 
     if (!view.own_hole || view.legal.mask == 0) return {ActionType::Fold, 0};
 
     Action action;
-    if (view.street != Street::Preflop) {
+    if (calls_all_in_blinds(view)) {
+        action = {ActionType::Call, 0};
+    } else if (view.street != Street::Preflop) {
         action = postflop(view, rng);
     } else if (profile_.preflop_style == PreflopStyle::PositionalCharts) {
         action = preflop_by_chart(view);
@@ -650,7 +700,7 @@ PreflopResponse chart_response(const PlayerView& view) {
     } else if (raises == 1) {
         response = vs_open_response(hand, position, first_raiser_position(view), players);
     } else {
-        response = vs_three_bet_response(hand);
+        response = entered_preflop(view, view.seat) ? vs_three_bet_response(hand) : cold_vs_three_bet_response(hand);
     }
 
     if (response == PreflopResponse::Raise && !can_raise(view) && is_chart_bluff_raise(hand)) {
@@ -732,8 +782,19 @@ Action GtoHeuristicEngine::postflop(const PlayerView& view, std::mt19937_64& rng
     const bool nutted = is_nutted(read, view.board);
     if (profile_.folds_non_nuts_to_large_bets && large_bet && !nutted) return check_or_fold();
 
+    // Measured layer by layer, as a short all-in cannot win the side pot.
+    const std::vector<PotLayer> layers = pot_layers(view);
+
+    // Against more than a pot, only about the top MDF of hands go on for sure. Equity
+    // against random hands ranks a hand among them, while the raise bar and the price
+    // stop growing with the bet: alone they called a 9.5-pot shove with most one-pair
+    // hands. The hands below still catch bluffs at MDF, at the end. (Not with a side
+    // pot, where one equity can't rank the hand for every layer.)
+    const bool bluff_catcher = profile_.defends_overbets_at_mdf && math.bet_fraction > 1.0 && layers.size() == 1 &&
+                               equity < value_bar(opponents, 1.0 - 2.0 * math.mdf);
+
     // A value raise is what the street bars are for; Nits also keep theirs to real hands.
-    const bool can_value_raise = equity >= value_bar(opponents, profile_.value_raise_strength) &&
+    const bool can_value_raise = !bluff_catcher && equity >= value_bar(opponents, profile_.value_raise_strength) &&
                                  (!profile_.folds_non_nuts_to_large_bets || nutted);
     if (can_value_raise) {
         if (slowplay && unit_roll(rng) < profile_.slowplay_freq) return {ActionType::Call, 0};
@@ -747,10 +808,8 @@ Action GtoHeuristicEngine::postflop(const PlayerView& view, std::mt19937_64& rng
         return aggressive(view, bet_size(texture, river));
     }
 
-    // Measured layer by layer, as a short all-in cannot win the side pot.
-    const std::vector<PotLayer> layers = pot_layers(view);
     const double adjusted = price_equity(layers, equities) - bet_pressure(math, profile_.bet_pressure_discount);
-    if (adjusted >= math.pot_odds + profile_.call_margin) return {ActionType::Call, 0};
+    if (!bluff_catcher && adjusted >= math.pot_odds + profile_.call_margin) return {ActionType::Call, 0};
 
     if (profile_.calls_any_pair_or_draw && (read.holds_pair || read.has_draw())) return {ActionType::Call, 0};
 

@@ -142,6 +142,10 @@ AdvisorChart advisor_chart(const PlayerView& view) {
     const int count = static_cast<int>(raises.size());
 
     AdvisorChart out;
+    if (calls_all_in_blinds(view)) {
+        out.response = PreflopResponse::Call;
+        return out;
+    }
     const PushFoldAnswer table = push_fold_answer(view, hand, players, raises, calls);
     if (table.response) {
         out.response = *table.response;
@@ -165,7 +169,7 @@ AdvisorChart advisor_chart(const PlayerView& view) {
     } else if (raises[0].player == view.seat) {
         out.response = respond_to(vs_three_bet_ranges(position, position_of(view, raises[1].player), players), hand);
     } else {
-        out.response = vs_three_bet_response(hand);
+        out.response = entered_preflop(view, view.seat) ? vs_three_bet_response(hand) : cold_vs_three_bet_response(hand);
     }
 
     const bool can_raise = view.legal.allows(ActionType::Bet) || view.legal.allows(ActionType::Raise);
