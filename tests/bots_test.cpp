@@ -518,7 +518,10 @@ TEST(Profiles, ClassicProfilesKeepDefaultKnobs) {
     for (const PersonalityProfile& p : {nit_profile(), loose_profile(), gto_profile()}) {
         SCOPED_TRACE(std::string(p.name));
         EXPECT_EQ(p.positional_width, 0.0);
-        EXPECT_EQ(p.slowplay_freq, 0.0);
+        // The GTO bot's two exceptions: it traps a little, and respects overbets.
+        const bool gto = p.name == gto_profile().name;
+        EXPECT_EQ(p.slowplay_freq, gto ? kGtoSlowplayFreq : 0.0);
+        EXPECT_EQ(p.defends_overbets_at_mdf, gto);
         EXPECT_EQ(p.cbet_freq, 0.0);
         EXPECT_EQ(p.preflop_sizing.open_bb, 2.5);
         EXPECT_EQ(p.preflop_sizing.vs_raise_mult, 3.0);
@@ -599,6 +602,7 @@ TEST(Knobs, BetSizesByTexture) {
     // Pot 200, seat 1 first to act: dry 75% = 150, wet 125% = 250, river polarized 200% = 400.
     PersonalityProfile p = gto_profile(kScenarioRollouts);
     p.bet_sizes = {.dry = 0.75, .wet = 1.25, .polarized = 2.0};
+    p.slowplay_freq = 0.0;  // So that the strong hands always bet
     ProfileBot bot(p, 62);
 
     GameEngine dry = heads_up_to_flop(hole("Tc", "Td"), hole("Ac", "Ad"), board_of("As", "7h", "2d", "9c", "4s"));
@@ -940,7 +944,9 @@ TEST(Gto, TakesItsFreeLookInTheBigBlind) {
 
 TEST(Gto, SizesBetsByTexture) {
     // Pot 200, seat 1 first to act: 33% = 66, 75% = 150, 125% = 250.
-    GtoBot gto(20, kScenarioRollouts);
+    PersonalityProfile p = gto_profile(kScenarioRollouts);
+    p.slowplay_freq = 0.0;  // So that the strong hands always bet
+    ProfileBot gto(p, 20);
 
     GameEngine dry = heads_up_to_flop(hole("Tc", "Td"), hole("Ac", "Ad"), board_of("As", "7h", "2d", "9c", "4s"));
     ASSERT_TRUE(classify_board(dry.state().board).dry());
@@ -961,6 +967,50 @@ TEST(Gto, SizesBetsByTexture) {
     const Action river_bet = gto.decide(river.player_view(1));
     EXPECT_EQ(river_bet.type, ActionType::Bet);
     EXPECT_EQ(river_bet.amount, 250);
+}
+
+TEST(Gto, ChecksSomeStrongHandsSoItsCheckIsNotWeakness) {
+    GtoBot gto(23, kFastRollouts);
+    GameEngine flop = heads_up_to_flop(hole("Tc", "Td"), hole("Ac", "Ad"), board_of("As", "7h", "2d", "9c", "4s"));
+    const PlayerView view = flop.player_view(1);
+    constexpr int kDecisions = 2000;
+    int checks = 0;
+    for (int i = 0; i < kDecisions; ++i) checks += gto.decide(view).type == ActionType::Check ? 1 : 0;
+    EXPECT_NEAR(checks / static_cast<double>(kDecisions), kGtoSlowplayFreq, tolerance(kGtoSlowplayFreq, kDecisions));
+}
+
+TEST(Gto, FacesAHugeShoveWithAboutTheTopMdfOfHands) {
+    // 1900 into 200 on K72 rainbow: MDF is 9.5%. Every hand the bettor's cards allow.
+    const std::array<Card, 5> board = board_of("Kd", "7c", "2h", "9c", "4s");
+    const std::array<Card, 2> aces = hole("Ac", "Ad");
+    GtoBot gto(24, kFastRollouts);
+    double calls = 0.0;
+    int hands = 0;
+    double mdf = 0.0;
+    for (int i = 0; i < 52; ++i) {
+        for (int j = i + 1; j < 52; ++j) {
+            const std::array<Card, 2> mine{Card(i), Card(j)};
+            const auto taken = [&](Card c) {
+                return c == aces[0] || c == aces[1] || std::find(board.begin(), board.end(), c) != board.end();
+            };
+            if (taken(mine[0]) || taken(mine[1])) continue;
+            GameEngine engine = heads_up_to_flop(mine, aces, board);
+            ASSERT_TRUE(engine.apply_action({ActionType::AllIn, 0}));
+            const PlayerView view = engine.player_view(0);
+            mdf = pot_math(view).mdf;
+            const HandRead read = read_hand(mine, view.board);
+            const Action action = gto.decide(view);
+            ++hands;
+            calls += action.type == ActionType::Call ? 1.0 : 0.0;
+            if (read.category && *read.category == HandCategory::ThreeOfAKind) {
+                EXPECT_EQ(action.type, ActionType::Call);
+            }
+        }
+    }
+    ASSERT_GT(hands, 900);
+    ASSERT_LT(mdf, 0.12);
+    EXPECT_GT(calls / hands, 0.02);
+    EXPECT_LT(calls / hands, mdf);  // It was 27%
 }
 
 TEST(Gto, CallsAndFoldsByPrice) {
@@ -1553,6 +1603,92 @@ TEST(SidePots, ACallIsPricedOnTheSidePotAgainstItsOwnOpponents) {
     EXPECT_DOUBLE_EQ(answer_rates(gto, view, 20).calls, 1.0);
 }
 
+// --- A blind all in for less -------------------------------------------------
+
+// Heads-up, the big blind all in for `bb_stack` against a small blind of 10.
+GameEngine short_big_blind(int bb_stack) {
+    GameConfig config;
+    config.seed = 5;
+    config.hero_seat = std::nullopt;
+    config.stacks = std::array<int, kMaxSeats>{2000, bb_stack, 0, 0, 0, 0};
+    GameEngine engine(config);
+    engine.start_hand();
+    return engine;
+}
+
+TEST(ShortBigBlind, OnlyTheChipsThatCanBeWonAreAtRisk) {
+    GameEngine engine = short_big_blind(15);
+    ASSERT_TRUE(engine.state().to_act.has_value());
+    PlayerView view = engine.player_view(*engine.state().to_act);
+    ASSERT_EQ(view.legal.call_amount, 10);  // The full blind; 5 of it comes back
+    const PotMath math = pot_math(view);
+    EXPECT_EQ(math.to_call, 5);
+    EXPECT_EQ(math.contestable, 25);
+    EXPECT_DOUBLE_EQ(math.pot_odds, 5.0 / 30.0);
+    int total = 0;
+    for (const PotLayer& layer : pot_layers(view)) total += layer.amount;
+    EXPECT_EQ(total, math.contestable + math.to_call);
+
+    view.own_hole = hole("7c", "2d");
+    EXPECT_TRUE(calls_all_in_blinds(view));
+    for (const BotKind kind : kRandomPoolKinds) {
+        EXPECT_EQ(make_bot(kind, 9, kFastRollouts)->decide(view).type, ActionType::Call) << bot_kind_name(kind);
+    }
+}
+
+TEST(ShortBigBlind, TwoAllInBlindsAreNotAFreeCall) {
+    // The button pays 20 into 30 against two random hands: 72o loses about 5 chips calling.
+    GameConfig config;
+    config.seed = 5;
+    config.first_button = 0;
+    config.hero_seat = std::nullopt;
+    config.stacks = std::array<int, kMaxSeats>{2000, 10, 20, 0, 0, 0};
+    GameEngine engine(config);
+    engine.start_hand();
+    ASSERT_EQ(engine.state().to_act, 0);
+    PlayerView view = engine.player_view(0);
+    view.own_hole = hole("7c", "2d");
+    EXPECT_DOUBLE_EQ(pot_math(view).pot_odds, 0.4);
+    EXPECT_FALSE(calls_all_in_blinds(view));
+    for (const BotKind kind : {BotKind::Nit, BotKind::Gto}) {
+        EXPECT_EQ(make_bot(kind, 9, kFastRollouts)->decide(view).type, ActionType::Fold) << bot_kind_name(kind);
+    }
+}
+
+TEST(ShortBigBlind, AFullBlindIsPricedAsBefore) {
+    GameEngine engine = short_big_blind(2000);
+    const PlayerView view = engine.player_view(*engine.state().to_act);
+    EXPECT_EQ(pot_math(view).to_call, 10);
+    EXPECT_FALSE(calls_all_in_blinds(view));
+}
+
+// --- Cold against a 3-bet ----------------------------------------------------
+
+TEST(ColdVsThreeBet, ABlindWithNothingInByChoiceFoldsWhatTheOpenerWouldCall) {
+    const auto facing = [](const char* hand) {
+        GameEngine engine = six_max(2, cards_of("72o"));
+        fold_until(engine, 4);
+        EXPECT_TRUE(engine.apply_action({ActionType::Raise, 50}));   // HJ opens
+        fold_until(engine, 0);
+        EXPECT_TRUE(engine.apply_action({ActionType::Raise, 150}));  // BTN 3-bets
+        fold_until(engine, 2);
+        PlayerView view = engine.player_view(2);
+        view.own_hole = cards_of(hand);
+        return view;
+    };
+    GtoBot gto(25);
+    for (const char* hand : {"T9s", "JTs", "88", "KQs", "A5s", "AQo"}) {
+        const PlayerView view = facing(hand);
+        EXPECT_FALSE(entered_preflop(view, 2));
+        EXPECT_TRUE(entered_preflop(view, 4));
+        EXPECT_EQ(chart_response(view), PreflopResponse::Fold) << hand;
+        EXPECT_EQ(gto.decide(view).type, ActionType::Fold) << hand;
+    }
+    EXPECT_EQ(chart_response(facing("JJ")), PreflopResponse::Call);
+    EXPECT_EQ(chart_response(facing("AKo")), PreflopResponse::Raise);
+    EXPECT_EQ(chart_response(facing("QQ")), PreflopResponse::Raise);
+}
+
 TEST(Legalize, RepairsEveryKindOfBadAction) {
     GameEngine facing = heads_up_to_flop(hole("Ks", "9h"), hole("Ac", "Ad"), board_of("Kd", "8s", "3c", "2h", "Jd"));
     ASSERT_TRUE(facing.apply_action({ActionType::Bet, 100}));
@@ -1801,14 +1937,18 @@ std::uint64_t classic_bots_hash(long* decisions) {
 // elsewhere the test prints the hash and skips. Re-pinned once for an engine rule fix
 // (a lone small blind that already covers a short all-in big blind has no decision),
 // which changes the random-stack states only from the first such hand on; the
-// freezeouts below were checked unchanged on their own seed.
+// freezeouts below were checked unchanged on their own seed. Re-pinned a second time
+// for deliberate changes to how the bots play: a player with nothing in by choice
+// answers a 3-bet from the cold chart, calls are priced on the chips that can be won
+// (and a blind all in for less is always called), and the GTO bot (so also WildGTO
+// and the Shifter) slowplays a little and defends overbets at MDF.
 TEST(Golden, ClassicBotsDecideAsBefore) {
     long decisions = 0;
     const std::uint64_t hash = classic_bots_hash(&decisions);
     ASSERT_NE(hash, 0U) << "an action was refused";
     EXPECT_GT(decisions, 3000);
 #if defined(__GLIBCXX__)
-    EXPECT_EQ(hash, 0xedf9f03a0af54f68ULL) << std::hex << "hash 0x" << hash;
+    EXPECT_EQ(hash, 0xdda6c78ed4a55eccULL) << std::hex << "hash 0x" << hash;
 #else
     GTEST_SKIP() << std::hex << "no pinned value for this standard library; hash 0x" << hash;
 #endif

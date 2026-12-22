@@ -1379,7 +1379,23 @@ Over the whole upgrade, `git diff e531106..HEAD`.
 - **Publishing run** ([run 2](https://github.com/Joeb1603/PokerTrainer/actions/runs/42366692413)): it repeated the checks and published [v1.2.0](https://github.com/Joeb1603/PokerTrainer/releases/tag/v1.2.0) with `poker_trainer.exe` (2.2 MB) attached.
 - **Still not checked:** the GUI on a real Windows PC, Windows fonts and DPI scaling, and the solver tiers on real Windows hardware.
 
+### After v1.2.0: review fixes
+
+A code and playability review of `main` at `b424421` led to these strategy changes. Baseline's parameters were not retuned, and both benches are unchanged: river 0.694 BB and 57% agreement, turn 0.543 BB and 33%.
+
+- **Cold against a 3-bet.** A player who had neither called nor raised (a blind facing an open and a 3-bet) used the opener's answers, so T9s, JTs and 88 called 130 more from the big blind. `cold_vs_three_bet_response` raises QQ+ and AK, and calls JJ, TT and AQs. It is hand-authored, not solved. The bots, the advisor and the range model share it.
+- **Calls that can't all be won.** With the big blind all in for 15 and the small blind in for 10, the legal call is 10 but 5 comes back. Odds now use the 5 (16.7%, not 28.6%), and the hint says so. Against a single blind all in for less, at pot odds of 30% or better, any two cards call (even 32o has 32.3% against a random hand). The Nit used to fold it 200 times out of 200.
+- **Overbets in the range model.** The bluff rules kept the ratio of bluffs to value at every size, while draws and medium hands kept betting as value narrowed. A 9.5-pot flop shove therefore read as mostly air: K3 on K72r was shown 72-76% range equity and advised to call or shove. Beyond `from` pots (1 for a barrel, else 2) the ratio of everything else to value is now held to its level at `from`, times `from / size`. The barrel's value starts to bend at 1 because its bluff ratio is four times the river's; the other lines keep the documented ratio up to 1.25 pots, which `RangeModel.BluffShareTracksSize` pins.
+  - A first version scaled the three rates separately by 1/s. It left the Nit's 9.5-pot shove weaker than its 4-pot bet, so it was replaced.
+  - Range equity of K3 on K72r against the Baseline BTN's flop bet: 75% at 1 pot, 59% at 2, 44% at 4, 28% at 9.5 (before: 75-76% throughout). Sets still call or shove at every size, and AK calls 9.5 pots with 57%.
+- **GTO bot.** It always bet strong hands when checked to, and called a 9.5-pot shove with 27% of all hands. It now checks 25% of its very strong hands on the flop and turn, and facing more than a pot, hands below about the top MDF only call at MDF. It called the same shove with 6.1% of hands, against an MDF of 9.5%.
+- **Simulated results** (one advisor seat against the five classic bots, three seeds, 2,200-3,500 hands each, wide error bars of 75-115 bb/100): the advisor won 67-92 bb/100, against 83-93 before; the GTO bot 230-302, against 198-240. The runs were not paired and overlap, so they show no significant change either way.
+- **Not changed:** when facing bets, the advisor's shown equity is still below what the hands turned out to have against these bots (30-31% shown, 38-40% actual; on folds 16-17% and 30%). The bots bet looser than Baseline assumes, and Baseline is not fitted to them by design.
+- **Test changes:** `Golden.ClassicBotsDecideAsBefore` and `Controller.OffModeLogsUnchanged` are re-pinned for the bot changes. `Profiles.ClassicProfilesKeepDefaultKnobs` allows the GTO bot its two exceptions. `Gto.SizesBetsByTexture` and `Knobs.BetSizesByTexture` turn slowplay off, as they test sizes.
+
 ## Unverified
+
+- Review fixes: the cold chart, the overbet rule, the slowplay rate and the overbet defence are judgement; no solver spot covers them.
 
 - ~~MSVC `/W4` builds and the Windows executable.~~ Resolved by the release workflow (see "Release v1.2.0"). The exe has not been run on a real Windows PC.
 - Windows memory detection for solver tiers (`GlobalMemoryStatusEx`): it runs on the Windows runner in `Hardware.DetectReturnsSomethingSane`. Tiers on real Windows hardware are unchecked.

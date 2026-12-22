@@ -33,6 +33,8 @@ constexpr double kAggressionShift = 1.0;     // Thresholds move by this x (value
 constexpr double kRiverValueMargin = 0.6;    // River value: ahead of 70% of the calls, not half
 constexpr double kRaiseContinueShare = 0.5;  // Facing a raise, a bettor continues half the reference share
 constexpr double kBarrelBluffMult = 4.0;     // The aggressor's flop and turn bluff ratio, x the river's
+constexpr double kBarrelOverbetFrom = 1.0;   // Where overbets start to turn into value (bet_breakdown_at):
+constexpr double kOtherOverbetFrom = 2.0;    // a barrel's extra bluffs first, the balanced share later
 constexpr double kMaxBluffWeight = 0.9;      // Some air always gives up
 constexpr double kFlopDrawEquity = 0.35;
 constexpr double kTurnDrawEquity = 0.18;
@@ -144,8 +146,8 @@ double raise_value_threshold(double faced, bool relative, const ArchetypeParams&
     return 0.5 * kRaiseContinueShare * reference_continue(assumed_raise_size(faced)) + aggression_shift(p);
 }
 
-BetBreakdown bet_breakdown_at(const WeightedRange& range, const StreetStrength& s, const Footing& f, double size,
-                              const ArchetypeParams& p) {
+BetBreakdown bet_breakdown_by_ratio(const WeightedRange& range, const StreetStrength& s, const Footing& f, double size,
+                                    const ArchetypeParams& p) {
     BetBreakdown out;
     const double v = bet_value_threshold(size, s.board_size, f.relative, p);
     const double r = size / (1.0 + size);
@@ -192,7 +194,38 @@ BetBreakdown bet_breakdown_at(const WeightedRange& range, const StreetStrength& 
         const double rest = (1.0 - value[i]) * x;
         *mass += range.weight(combo) * rest;
         out.likelihood.set(combo, static_cast<float>(value[i] + rest));
+        out.value[i] = static_cast<float>(value[i]);
     }
+    return out;
+}
+
+// The breakdown of a bet, with overbets turned into value. Few players bluff for many
+// times the pot, but the rules above keep the bluffs' ratio to value whatever the size,
+// and leave draws and medium hands betting while value narrows: a 9.5-pot shove read as
+// mostly air, and more so for a Nit. So beyond `from` pots the ratio of everything else
+// to value is held to its level at `from`, times from / size. Every such hand is scaled
+// alike, so the shape within them holds.
+BetBreakdown bet_breakdown_at(const WeightedRange& range, const StreetStrength& s, const Footing& f, double size,
+                              const ArchetypeParams& p) {
+    BetBreakdown out = bet_breakdown_by_ratio(range, s, f, size, p);
+    const double from = f.aggressor && s.board_size < 5 ? kBarrelOverbetFrom : kOtherOverbetFrom;
+    if (f.relative || size <= from) return out;
+    const auto rest_of = [](const BetBreakdown& b) { return b.draw_mass + b.air_mass + b.medium_mass; };
+    const BetBreakdown at_from = bet_breakdown_by_ratio(range, s, f, from, p);
+    const double rest = rest_of(out);
+    if (!(at_from.value_mass > 0.0 && rest > 0.0)) return out;
+    const double allowed = rest_of(at_from) / at_from.value_mass * (from / size) * out.value_mass;
+    if (allowed >= rest) return out;
+    const double keep = allowed / rest;
+    for (int combo = 0; combo < kComboCount; ++combo) {
+        const auto i = static_cast<std::size_t>(combo);
+        const double value = out.value[i];
+        out.likelihood.set(combo, static_cast<float>(value + keep * (out.likelihood.weight(combo) - value)));
+    }
+    out.draw_mass *= keep;
+    out.air_mass *= keep;
+    out.medium_mass *= keep;
+    out.bluff_weight *= keep;
     return out;
 }
 
@@ -373,6 +406,7 @@ struct OwnedFooting {
 
 struct ExtraCharts {
     VsRaiseRanges vs_three_bet;
+    VsRaiseRanges cold_vs_three_bet;
     VsRaiseRanges vs_four_bet;
     HandRange commit;     // vs-4-bet raise and call together
     HandRange bb_raise;   // Premium and Strong tiers
@@ -381,9 +415,12 @@ struct ExtraCharts {
     ExtraCharts() {
         for (const HandClass hand : hand_classes_by_strength()) {
             const PreflopResponse three = vs_three_bet_response(hand);
+            const PreflopResponse cold = cold_vs_three_bet_response(hand);
             const PreflopResponse four = vs_four_bet_response(hand);
             if (three == PreflopResponse::Raise) vs_three_bet.raise.add(hand);
             if (three == PreflopResponse::Call) vs_three_bet.call.add(hand);
+            if (cold == PreflopResponse::Raise) cold_vs_three_bet.raise.add(hand);
+            if (cold == PreflopResponse::Call) cold_vs_three_bet.call.add(hand);
             if (four == PreflopResponse::Raise) vs_four_bet.raise.add(hand);
             if (four == PreflopResponse::Call) vs_four_bet.call.add(hand);
             if (four != PreflopResponse::Fold) commit.add(hand);
@@ -473,7 +510,8 @@ void add_calls_for_size(ChartAnswer& answer, const WeightedRange& range, double 
 // The chart, call chart and widths for a player at `pos` facing its `raises`-th
 // raise, made by `raiser`. `reraised`: this player made the level below (the
 // opener facing a 3-bet, the 3-bettor facing a 4-bet), so the positional tables.
-ChartAnswer facing_raise_answer(Position pos, Position raiser, int raises, int players, bool reraised,
+// `cold`: this player has neither called nor raised.
+ChartAnswer facing_raise_answer(Position pos, Position raiser, int raises, int players, bool reraised, bool cold,
                                 double call_scale, const ArchetypeParams& p) {
     if (raises <= 1) {
         const VsRaiseRanges& chart = advisor_vs_open_ranges(pos, raiser, players);
@@ -484,6 +522,7 @@ ChartAnswer facing_raise_answer(Position pos, Position raiser, int raises, int p
     }
     const ExtraCharts& extra = extra_charts();
     const VsRaiseRanges* chart = raises == 2 ? &extra.vs_three_bet : &extra.vs_four_bet;
+    if (cold && raises == 2) chart = &extra.cold_vs_three_bet;
     if (reraised && raises == 2) chart = &vs_three_bet_ranges(pos, raiser, players);
     if (reraised && raises == 3) chart = &vs_four_bet_ranges(pos, raiser, players);
     return chart_answer(*chart, chart->call, p.four_bet_width, p.call_3bet_width, call_scale, p);
@@ -809,6 +848,8 @@ private:
 
     // The latest raise's maker, and whether `seat` made the level below it.
     Position raiser() const { return position_of(std::max(0, level_seat(raises_))); }
+    // Whether `seat` has not acted yet preflop: whoever has and is still in called or raised.
+    bool cold(int seat) const { return (acted_ & (1u << seat)) == 0; }
     bool reraised(int seat) const { return raises_ >= 2 && level_seat(raises_ - 1) == seat; }
 
     // Antes in the pot, in big blinds.
@@ -849,7 +890,7 @@ private:
                 return WeightedRange::from_hand_range(resized(rfi_range(pos, players_), kIsoWidth * p_.open_width, p_));
             }
             if (limper_facing_raise) return limper_answer(pos, players_, 1.0, p_).raise;
-            return facing_raise_answer(pos, raiser(), raises_, players_, reraised(a.seat), 1.0, p_).raise;
+            return facing_raise_answer(pos, raiser(), raises_, players_, reraised(a.seat), cold(a.seat), 1.0, p_).raise;
         }
 
         if (a.type == ActionType::Check) {
@@ -880,7 +921,7 @@ private:
         // The calls respond to the raise's size as predict_preflop_response's do.
         const double scale = call_size_scale(last_raise_ratio_);
         if (limper_facing_raise) return limper_answer(pos, players_, scale, p_).call;
-        ChartAnswer answer = facing_raise_answer(pos, raiser(), raises_, players_, reraised(a.seat), scale, p_);
+        ChartAnswer answer = facing_raise_answer(pos, raiser(), raises_, players_, reraised(a.seat), cold(a.seat), scale, p_);
         add_calls_for_size(answer, t.range, scale, p_);
         return answer.call;
     }
@@ -1182,7 +1223,7 @@ Response predict_preflop_response(const WeightedRange& villain_range_so_far, con
         answer = limper_answer(spot.villain, spot.players, scale, params);
     } else {
         answer = facing_raise_answer(spot.villain, spot.raiser, spot.raises, spot.players, spot.villain_raised_last,
-                                     scale, params);
+                                     spot.villain_cold, scale, params);
         add_calls_for_size(answer, villain_range_so_far, scale, params);
     }
     if (spot.all_in_bb) {

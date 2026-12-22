@@ -571,6 +571,60 @@ TEST_F(LoggerFiles, UnopenablePathThrows) {
     EXPECT_THROW(SessionLogger({}, dir_ / "taken"), std::runtime_error);
 }
 
+TEST_F(LoggerFiles, ATornLastLineIsLeftOnItsOwn) {
+    fs::create_directories(dir_);
+    const fs::path path = dir_ / "h.jsonl";
+    std::ofstream(path, std::ios::binary) << "{\"h\":1}\n{\"h\":2,\"se";  // Cut short by a crash
+    HandLogger logger(path);
+    GameEngine e(config_with(kThreeHanded));
+    e.start_hand();
+    act(e, ActionType::Fold);
+    act(e, ActionType::Fold);
+    logger.write_hand(e.state(), context());
+    const auto lines = read_lines(path);
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_EQ(json::parse(lines[2])["h"], 1);
+}
+
+#if defined(__linux__)
+// /dev/full opens but fails every write, as a full disk does.
+TEST_F(LoggerFiles, HandsThatCouldNotBeWrittenAreWrittenLater) {
+    fs::create_directories(dir_);
+    const fs::path path = dir_ / "h.jsonl";
+    fs::create_symlink("/dev/full", path);
+    HandLogger logger(path);
+    GameEngine e(config_with(kThreeHanded));
+    const PlayerView view = view_facing_open(e);
+    HintRecommendation hint = sample_hint({ActionType::Call}, "CALL 20");
+    hint.base_ev.fold = 0.0;
+    hint.base_ev.check_call = 200.0;
+    ASSERT_TRUE(logger.record_hero_decision(view, hint, {ActionType::Fold}));
+    act(e, ActionType::Fold);
+    act(e, ActionType::Fold);
+    EXPECT_THROW(logger.write_hand(e.state(), context()), std::runtime_error);
+    const auto play = [&] {
+        e.start_hand();
+        act(e, ActionType::Fold);
+        act(e, ActionType::Fold);
+    };
+    play();
+    EXPECT_THROW(logger.write_hand(e.state(), context()), std::runtime_error);
+    EXPECT_EQ(logger.unwritten(), 2u);
+
+    fs::remove(path);  // Room again
+    play();
+    EXPECT_TRUE(logger.write_hand(e.state(), context()).empty());
+    EXPECT_EQ(logger.unwritten(), 0u);
+    const auto lines = read_lines(path);
+    ASSERT_EQ(lines.size(), 3u);
+    for (std::size_t i = 0; i < 3; ++i) {
+        const json hand = json::parse(lines[i]);
+        EXPECT_EQ(hand["h"], i + 1);
+        EXPECT_EQ(hand["hero_mistakes"].size(), i == 0 ? 1u : 0u);  // Each stays with its own hand
+    }
+}
+#endif
+
 TEST_F(LoggerFiles, PendingMistakesGoInTheirHandAndAreThenCleared) {
     const fs::path path = dir_ / "h.jsonl";
     HandLogger logger(path);

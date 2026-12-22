@@ -235,6 +235,62 @@ TEST(Advisor, PotOddsAndMdfAreExactInAKnownSpot) {
     EXPECT_DOUBLE_EQ(hint.spr, 1750.0 / 500.0);  // Each has 1750 behind and 500 is in the pot after calling
 }
 
+TEST(Advisor, ACallOfAShortAllInBlindIsPricedOnWhatCanBeWon) {
+    // The big blind is all in for 15 and the small blind has 10 in. The legal call is 10
+    // (the full blind), but 5 of it comes straight back: 5 to win 25.
+    GameConfig config;
+    config.first_button = 0;
+    config.hero_seat = std::nullopt;
+    config.stacks = std::array<int, kMaxSeats>{2000, 15, 0, 0, 0, 0};
+    GameEngine engine(config);
+    engine.start_hand();
+    ASSERT_TRUE(engine.state().to_act.has_value());
+    PlayerView view = engine.player_view(*engine.state().to_act);
+    view.own_hole = hole("7c", "2d");
+    const HintRecommendation hint = TrainingAdvisor(1, kRollouts).analyze(view);
+    EXPECT_EQ(hint.action.type, ActionType::Call);
+    EXPECT_EQ(hint.best_action, "CALL 10");
+    EXPECT_DOUBLE_EQ(hint.pot_odds_pct, 100.0 * 5.0 / 30.0);
+    EXPECT_NE(hint.pot_odds_help.find("other 5 of the 10 come straight back"), std::string::npos) << hint.pot_odds_help;
+}
+
+TEST(Advisor, TwoShortAllInBlindsAreNotAFreeCall) {
+    GameConfig config;
+    config.first_button = 0;
+    config.hero_seat = std::nullopt;
+    config.stacks = std::array<int, kMaxSeats>{2000, 10, 20, 0, 0, 0};
+    GameEngine engine(config);
+    engine.start_hand();
+    ASSERT_EQ(engine.state().to_act, 0);
+    PlayerView view = engine.player_view(0);
+    view.own_hole = hole("7c", "2d");
+    EXPECT_EQ(TrainingAdvisor(1, kRollouts).analyze(view).action.type, ActionType::Fold);  // 20 into 30
+}
+
+TEST(Advisor, WeakTopPairFoldsToAHugeShoveButNotToAPotBet) {
+    const std::array<Card, 5> board = board_of("Kd", "7c", "2h", "9c", "4s");
+    for (const auto& [bet, folds] : {std::pair{200, false}, std::pair{1900, true}}) {
+        GameEngine engine = heads_up_to_flop(hole("Ks", "3d"), hole("Ac", "Ad"), board);
+        ASSERT_TRUE(engine.apply_action({bet == 1900 ? ActionType::AllIn : ActionType::Bet, bet == 1900 ? 0 : bet}));
+        const HintRecommendation hint = TrainingAdvisor(1, kRollouts).analyze(engine.player_view(0));
+        EXPECT_EQ(hint.action.type == ActionType::Fold, folds) << hint.best_action;
+    }
+    GameEngine engine = heads_up_to_flop(hole("7s", "7d"), hole("Ac", "Ad"), board);
+    ASSERT_TRUE(engine.apply_action({ActionType::AllIn, 0}));
+    EXPECT_EQ(TrainingAdvisor(1, kRollouts).analyze(engine.player_view(0)).action.type, ActionType::Call);
+}
+
+TEST(Advisor, ColdHandsFoldToAThreeBet) {
+    GameEngine engine = six_max(2, hole("Th", "9h"));
+    ASSERT_TRUE(engine.apply_action({ActionType::Fold, 0}));
+    ASSERT_TRUE(engine.apply_action({ActionType::Raise, 50}));   // HJ opens
+    ASSERT_TRUE(engine.apply_action({ActionType::Fold, 0}));
+    ASSERT_TRUE(engine.apply_action({ActionType::Raise, 150}));  // BTN 3-bets
+    ASSERT_TRUE(engine.apply_action({ActionType::Fold, 0}));
+    ASSERT_EQ(engine.state().to_act, 2);
+    EXPECT_EQ(TrainingAdvisor(1, kRollouts).analyze(engine.player_view(2)).action.type, ActionType::Fold);
+}
+
 TEST(Advisor, NothingToCallMeansNoOddsAndFullDefense) {
     GameEngine engine = heads_up_to_flop(hole("Ks", "9h"), hole("Ac", "Ad"), board_of("Kd", "8s", "3c", "2h", "Jd"));
     const HintRecommendation hint = TrainingAdvisor(1, kRollouts).analyze(engine.player_view(1));

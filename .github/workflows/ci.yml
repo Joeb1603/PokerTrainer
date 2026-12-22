@@ -1,0 +1,75 @@
+# Builds and tests every pull request and every push to main. The release workflow
+# (release.yml) repeats the Windows part before publishing.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.config }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Release, Debug]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev xvfb
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DGLFW_BUILD_WAYLAND=OFF
+
+      - name: Build
+        run: |
+          set -o pipefail
+          cmake --build build --parallel 2>&1 | tee build.log
+
+      - name: Check for warnings in project code
+        run: |
+          if grep -E "warning:" build.log | grep -v "_deps/"; then
+            echo "Project code must build with zero warnings."
+            exit 1
+          fi
+
+      - name: Test
+        run: xvfb-run -a ctest --test-dir build --output-on-failure -j 4
+
+  windows:
+    name: Windows Release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -A x64
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel > build.log 2>&1
+          $code = $LASTEXITCODE
+          Get-Content build.log
+          exit $code
+
+      - name: Check for warnings in project code
+        shell: pwsh
+        run: ./.github/scripts/check-warnings.ps1 -Log build.log
+
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build -C Release --output-on-failure -j 4

@@ -78,8 +78,10 @@ namespace poker {
 //   Facing a 4-bet, as the        chart = vs_four_bet_ranges(pos, 4-bettor),
 //   3-bettor                      four_bet_width and call_3bet_width
 //   Any other player facing a     chart = the non-positional vs-3-bet ranges (a cold
-//   3-bet, or raise #3 or later   caller squeezed, a cold 4-bet) or vs-4-bet ranges,
-//                                 the same widths
+//   3-bet, or raise #3 or later   caller squeezed) or vs-4-bet ranges, the same
+//                                 widths; with no chips in by choice (a blind, a
+//                                 player yet to act) facing the 3-bet, the much
+//                                 tighter cold_vs_three_bet_response
 //
 // For a chart and its widths, R3 = resize(chart.raise, raise width) and
 // Cc = resize(chart.call, call width). Then per class:
@@ -180,6 +182,9 @@ namespace poker {
 // indifference share (the Baseline's 1.2 bluffs a little more). The cap 0.9
 // keeps some air checking, so a check never removes air outright. Draws and
 // medium hands bet on top of that and are not counted as either part.
+// Overbets: above s0 pots (1 for a barrel, else 2) the ratio of everything else to value
+// is held to its level at s0, times s0 / s, so a shove for many pots is mostly value for
+// every type (judgement; the bench has no bet above a pot).
 //
 // Check, not facing a bet:  1 - P(bet of 0.5 pot). Value hands keep sp x (1 -
 // the medium rate) (sp, then the medium rate's bet on the rest). Checking to the
@@ -321,6 +326,7 @@ std::array<float, kComboCount> top_share(const WeightedRange& range, const Stree
 // Where a range's bet comes from: masses of range * P(bet) by reason.
 struct BetBreakdown {
     WeightedRange likelihood;  // P(bet | combo), 0 for dead combos
+    std::array<float, kComboCount> value{};  // The value part, p_v, of each likelihood
     double range_mass = 0.0;   // The range's live total
     double value_mass = 0.0;   // sum(range * p_v)
     double draw_mass = 0.0;    // Strong draws' (1 - p_v) * draw_bet part
@@ -397,6 +403,8 @@ struct PreflopSpot {
     // 3-bettor facing a 4-bet): the positional tables. False for cold callers and
     // players yet to act, who answer from the non-positional ones.
     bool villain_raised_last = true;
+    // The villain has called and raised nothing yet: against a 3-bet, the cold ranges.
+    bool villain_cold = false;
     // The latest raise commits the raiser (all in, or at least 40% of its starting
     // stack), with this effective stack in big blinds: the push/fold override below.
     std::optional<double> all_in_bb;

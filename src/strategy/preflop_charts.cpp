@@ -121,6 +121,7 @@ struct Charts {
     VsRaiseRanges bb_heads_up;
 
     VsRaiseRanges vs_three_bet;
+    VsRaiseRanges cold_vs_three_bet;
     VsRaiseRanges vs_four_bet;
 
     // The advisor's positional tables: the opener facing a 3-bet, out of position
@@ -226,6 +227,7 @@ struct Charts {
         // A5s stays as the 4-bet bluff: it blocks aces and plays badly as a call.
         vs_three_bet = ranges("QQ+, AKs, AKo, A5s", "JJ-88, AQs, AJs, ATs, KQs, KJs, QJs, JTs, T9s, AQo");
         vs_four_bet = ranges("KK+, AKs", "QQ, JJ, AKo");
+        cold_vs_three_bet = ranges("QQ+, AKs, AKo", "JJ, TT, AQs");
 
         // Positional answers to a 3-bet. Shares are of the opener's RFI combos
         // (UTG 210, HJ 270, CO 370, BTN 610, SB 566, heads-up BTN 994); the
@@ -502,6 +504,8 @@ const VsRaiseRanges& advisor_vs_open_ranges(Position hero, Position opener, int 
 }
 
 PreflopResponse vs_three_bet_response(HandClass hand) { return respond(charts().vs_three_bet, hand); }
+
+PreflopResponse cold_vs_three_bet_response(HandClass hand) { return respond(charts().cold_vs_three_bet, hand); }
 
 PreflopResponse vs_four_bet_response(HandClass hand) { return respond(charts().vs_four_bet, hand); }
 

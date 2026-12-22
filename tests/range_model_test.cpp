@@ -684,6 +684,31 @@ WeightedRange bb_range_on_river(const ArchetypeParams& p, const std::array<Card,
 
 const std::array<Card, 5> kNeutralRiver = board_of("Kc", "8d", "3h", "2s", "Jh");
 
+TEST(RangeModel, HugeOverbetsAreMostlyValue) {
+    // The BTN's flop bet after opening, at growing sizes. Up to a pot the barrel rules
+    // stand; beyond it the share that is not value falls, for every type.
+    GameEngine engine = table({}, kDryBoard);
+    btn_open_bb_call(engine);
+    play(engine, {X});
+    const PlayerView view = engine.player_view(kUtg);
+    const std::array<Card, 3> flop{kDryBoard[0], kDryBoard[1], kDryBoard[2]};
+    const StreetStrength s = street_strength(flop);
+    for (const Archetype type : {Archetype::Baseline, Archetype::Nit, Archetype::Station, Archetype::Maniac}) {
+        SCOPED_TRACE(std::string(to_string(type)));
+        const ArchetypeParams& p = archetype_params(type);
+        const WeightedRange btn = infer_range_for(view, kBtn, type, false);
+        const WeightedRange bb = infer_range_for(view, kBb, type, false);
+        double previous = 1.0;
+        for (const double size : {2.5, 4.0, 7.0, 12.0}) {
+            const BetBreakdown bet = bet_breakdown(btn, s, size, p, &bb);
+            const double rest = bet.air_mass + bet.draw_mass + bet.medium_mass;
+            const double share = rest / (rest + bet.value_mass);
+            EXPECT_LT(share, previous) << size;
+            previous = share;
+        }
+    }
+}
+
 TEST(RangeModel, ContinueShareTracksMdfTimesMult) {
     const StreetStrength s = street_strength(kNeutralRiver);
     for (const Archetype a : kArchetypes) {

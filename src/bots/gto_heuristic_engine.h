@@ -56,7 +56,9 @@ bool is_nutted(const HandRead& read, std::span<const Card> board);
 // --- Pot arithmetic ----------------------------------------------------------
 
 struct PotMath {
-    int to_call = 0;       // Chips a call adds, capped at the stack
+    // Chips a call puts at risk: capped at the stack, and, when everyone left is all in,
+    // at the most any of them put in, as the rest of the call comes straight back.
+    int to_call = 0;
     int facing_bet = 0;    // Chips needed to match the bet, not capped
     int pot = 0;           // Everything in the middle now
     int contestable = 0;   // The part of `pot` a call can win: excess over a short call comes back
@@ -73,6 +75,14 @@ struct PotMath {
 };
 
 PotMath pot_math(const PlayerView& view);
+
+// Whether this seat called or raised preflop, so that it has more than a blind in.
+bool entered_preflop(const PlayerView& view, int seat);
+
+// Preflop with no raise, against one opponent all in for a blind or less, at pot odds any
+// two cards can call: that hand is random, and even 32o has 32% against it. Not against
+// two all-in blinds, where a third player pays up to 40% and weak hands fold.
+bool calls_all_in_blinds(const PlayerView& view);
 
 // A slice of the chips a call plays for, with the opponents who can win it. Excess
 // the stack cannot match is left out, so the amounts total contestable + to_call.
@@ -206,6 +216,9 @@ struct PersonalityProfile {
     // Checked to after making the last bet or raise of the previous street, against at
     // most two opponents: bets below the value bar this often (a continuation bet).
     double cbet_freq = 0.0;
+    // Facing more than a pot-sized bet, hands below about the top MDF of all hands never
+    // raise for value and call only at MDF (with `balanced`), whatever the price says.
+    bool defends_overbets_at_mdf = false;
 
     int rollouts = kDefaultRollouts;
 };
@@ -216,6 +229,10 @@ inline constexpr std::array<double, 6> kPositionalWidthWeights{-0.5, -0.3, 0.0, 
 
 // The cut-offs a TopPercent profile uses in `position`, with positional_width applied.
 PreflopCutoffs cutoffs_at(const PersonalityProfile& profile, std::optional<Position> position);
+
+// The GTO bot checks this share of its very strong hands on the flop and turn, so its
+// check is not a promise of weakness.
+inline constexpr double kGtoSlowplayFreq = 0.25;
 
 inline constexpr double kNitCallMargin = 0.15;
 inline constexpr double kNitBluffFreq = 0.03;

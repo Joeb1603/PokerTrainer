@@ -18,7 +18,7 @@ The executable isn't code-signed, so Windows SmartScreen may warn you the first 
 
 ## Features
 
-The downloadable [Windows release v1.2.0](https://github.com/Joeb1603/PokerTrainer/releases/tag/v1.2.0) includes the classic five bots, range-based advice, advice against player types and solver mode. Build [the current source](#build-from-source) for the New Game screen, tournaments and antes, random personalities with optional style labels, showdown and folded-card improvements, and the hand-specific explanations for advisor metrics. The sections below describe that source build.
+The downloadable [Windows release v1.2.0](https://github.com/Joeb1603/PokerTrainer/releases/tag/v1.2.0) includes the classic five bots, range-based advice, advice against player types and solver mode. Build [the current source](#build-from-source) for the New Game screen, tournaments and antes, random personalities with optional style labels, showdown and folded-card improvements, the hand-specific explanations for advisor metrics, quiz mode, keyboard shortcuts, skipping to the end of a folded hand, and stacks and last actions at each seat. The sections below describe that source build.
 
 ### Starting a game
 
@@ -37,7 +37,10 @@ During play, **New Session** opens the setup screen. **Cancel** resumes the curr
 - Your current hand named from the flop onward, such as `Two Pair, Aces and Kings`
 - **Play GTO** plays the Baseline recommendation in one click. Selecting a player-type line changes the button to **Play vs Nit**, **Play vs Station** or **Play vs Maniac**.
 - **Fold Early** button that skips the wait: bots act without their delay, and you fold when action reaches you, unless you could check for free
+- **Skip to Result** button (or **Space**) once you've folded, which plays the rest of the hand at once
+- Each seat shows its stack in chips and big blinds, and its latest action on the street
 - Adjustable bot speed or instant play, and a pause after each hand (press **Space** or click **Next Hand**)
+- Keyboard shortcuts: **F** folds, **C** checks or calls, **R** bets or raises the slider amount, **1**-**4** set the 25%, 50%, 75% and Pot sizes, and **G** plays the advice. **F** does nothing when you could check for free.
 - **Reveal Bot Hands** button at the end of a hand, including bots that folded
 - Your own cards stay on the table, dimmed, after you fold, for the rest of the hand
 - At showdown, the table lists the ranks of the best five cards for each hand that reaches showdown. Payouts identify split pots and explain when a kicker decided the winner.
@@ -94,6 +97,9 @@ The **Advice:** selector switches the panel between Baseline (a solid regular, t
 
 The types are generic and applied to every opponent; they are not reads on any particular bot. Mistakes are always judged against the Baseline advice.
 
+### Quiz mode
+Tick **Quiz mode** in the sidebar to test yourself. The advice stays hidden until you act, then each decision is graded against the Baseline recommendation: what you did, what was advised, the estimated cost in EV and why. A running score counts the decisions you played as advised.
+
 ### Solver mode
 An optional **Solver mode** checkbox runs an equilibrium solver (Discounted CFR) in the background on heads-up postflop decisions and shows its action frequencies and EVs for your hand, with a progress bar and a time budget slider (2-30 s, or up to 120 s on the strongest machines). What it can solve depends on your machine:
 
@@ -112,7 +118,7 @@ Both logs are JSONL, with one compact JSON object per line, so they're easy to a
 
 - `hand_history.jsonl` records every completed hand, including posted blinds, streets, actions and winners
 - `session_summary.jsonl` summarizes each game. Tournament summaries also include the blind schedule, level reached and finishing place when available. A shared `session_id` links hands to their session.
-- When your choice falls at least 1 BB of estimated EV short of the advisor's recommendation, the sidebar flags the street, your action and the Baseline recommendation. The hand’s `hero_mistakes` entry records the equity, pot odds and rationale. Folding when you could check for free is also flagged.
+- When your choice falls at least 1 BB of estimated EV short of the advisor's recommendation, the sidebar flags the street, your action, the Baseline recommendation and the estimated cost, with the reason when you hover over it. The hand’s `hero_mistakes` entry records the equity, pot odds and rationale. Folding when you could check for free is also flagged.
 
 ## Known limitations
 
@@ -172,3 +178,5 @@ The game logic knows nothing about the GUI. The app talks to it only through `IG
 ## Built with
 
 [Dear ImGui](https://github.com/ocornut/imgui) · [GLFW](https://www.glfw.org/) · [phevaluator](https://github.com/HenryRLee/PokerHandEvaluator) · [nlohmann/json](https://github.com/nlohmann/json) · [GoogleTest](https://github.com/google/googletest)
+
+Their licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

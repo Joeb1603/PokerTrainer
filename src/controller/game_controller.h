@@ -38,6 +38,9 @@ struct SeatSnapshot {
     // A random lineup's public style (e.g. "LAG", "Shifter", "Tilter"), only while
     // show_bot_styles is on. Never a Shifter's sub-profile or a Tilter's state.
     std::optional<std::string> style;
+    // The seat's latest action on this street, e.g. "Raise to 60" or "Check", while the
+    // hand is being bet. Blinds and antes are not actions.
+    std::optional<std::string> last_action;
 };
 
 struct PayoutLine {
@@ -61,6 +64,8 @@ struct SessionStats {
     std::optional<std::string> winner;
     int mistakes = 0;
     double ev_lost = 0.0;
+    int decisions = 0;        // Hero's decisions so far, and how many chose the advised
+    int decisions_as_advised = 0;  // kind of action (fold, check/call or bet/raise) with no mistake
     // Random personalities only, and only once the freezeout is over: each bot's name
     // and the style it played, e.g. "Marta: LAG". The Shifter is shown as "Shifter",
     // never the profile it played in any one hand. Empty otherwise.
@@ -129,6 +134,7 @@ struct TableSnapshot {
     std::optional<std::string> hero_hand;  // From the flop on, until Hero folds, e.g. "Pair of Kings"
     bool can_fold_early = false;           // A bot is to act and Hero could still fold
     bool early_fold_armed = false;
+    bool can_skip_to_end = false;          // Hero folded and the bots are still playing
     bool bots_revealed = false;
 
     // The random-personalities option as set (it applies from the next session), and
@@ -140,8 +146,9 @@ struct TableSnapshot {
 
     std::vector<std::string> action_log;       // This hand, oldest first
     std::vector<HeroMistake> hand_mistakes;    // Noted so far in this hand
+    std::vector<DecisionReview> hand_reviews;  // Every Hero decision of this hand, oldest first
     SessionStats session;
-    std::optional<std::string> log_error;      // Logging failed; play can continue
+    std::optional<std::string> log_error;      // Logging is failing; play can continue, and it retries
     SolverPanel solver;
 };
 
@@ -177,6 +184,11 @@ public:
     // check for free, which cancels it instead. While armed, bots act without their
     // delay. Arming returns false, changing nothing, unless can_fold_early is set.
     [[nodiscard]] virtual bool set_early_fold(bool armed) = 0;
+
+    // Plays the rest of the hand at once, for a Hero who has folded. The bots decide as
+    // they would have at their usual pace. Returns false, changing nothing, unless
+    // can_skip_to_end is set.
+    [[nodiscard]] virtual bool skip_to_hand_end() = 0;
 
     // Shows every bot's cards for the finished hand, until the next one is dealt.
     // Returns false during a hand.

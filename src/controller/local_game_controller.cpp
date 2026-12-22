@@ -97,6 +97,19 @@ std::string describe_action(const ActionRecord& a) {
     return text;
 }
 
+// The same action in the table's short form, e.g. "Raise to 60".
+std::string seat_action(const ActionRecord& a) {
+    switch (a.type) {
+        case ActionType::Fold: return "Fold";
+        case ActionType::Check: return "Check";
+        case ActionType::Call: return "Call " + std::to_string(a.chips_added);
+        case ActionType::Bet: return "Bet " + std::to_string(a.street_total);
+        case ActionType::Raise: return "Raise to " + std::to_string(a.street_total);
+        case ActionType::AllIn: break;  // Never recorded: resolves to the above
+    }
+    return {};
+}
+
 }  // namespace
 
 std::string describe_payout(const PayoutLine& line) {
@@ -147,11 +160,6 @@ LocalGameController::LocalGameController(const ControllerOptions& options)
     for (int seat = 0; seat < kMaxSeats; ++seat) starting_stacks_[at(seat)] = engine_.state().seats[at(seat)].stack;
     reset_clock();
 
-    try {
-        hand_logger_.emplace(options.log_dir / "hand_history.jsonl");
-    } catch (const std::exception& error) {
-        note_log_failure(error);
-    }
     open_session();
     begin_hand();
 }
@@ -208,9 +216,9 @@ void LocalGameController::reset_clock() {
                           : TournamentClock();
 }
 
-void LocalGameController::note_log_failure(const std::exception& error) noexcept {
+void LocalGameController::note_log_failure(std::optional<std::string>& log_error, const std::exception& error) noexcept {
     try {
-        log_error_ = error.what();
+        log_error = error.what();
     } catch (...) {
     }
 }
@@ -220,12 +228,25 @@ void LocalGameController::open_session() {
     session_written_ = false;
     session_mistakes_ = 0;
     session_ev_lost_ = 0.0;
-    session_logger_.reset();
+    session_decisions_ = 0;
+    session_as_advised_ = 0;
+    session_mistake_list_.clear();
+    check_session_log();
+}
+
+void LocalGameController::check_session_log() {
     try {
-        session_logger_.emplace(starting_stacks_, options_.log_dir / "session_summary.jsonl");
+        // Opened only so a bad folder is reported before a game is played;
+        // write_session_summary() opens its own.
+        (void)SessionLogger(starting_stacks_, session_log_path());
+        session_log_error_.reset();
     } catch (const std::exception& error) {
-        note_log_failure(error);
+        note_log_failure(session_log_error_, error);
     }
+}
+
+std::filesystem::path LocalGameController::session_log_path() const {
+    return options_.log_dir / "session_summary.jsonl";
 }
 
 void LocalGameController::new_session() {
@@ -263,7 +284,21 @@ bool LocalGameController::reveal_bot_hands() {
     return true;
 }
 
+bool LocalGameController::skip_to_hand_end() {
+    if (!snapshot_.can_skip_to_end) return false;
+    while (snapshot_.phase == ControllerPhase::BotToAct) play_one_bot_action();
+    return true;
+}
+
 void LocalGameController::begin_hand() {
+    if (!hand_logger_) {
+        // Tried again for each hand, so a log that could not be opened comes back once it can.
+        try {
+            hand_logger_.emplace(options_.log_dir / "hand_history.jsonl");
+        } catch (const std::exception& error) {
+            note_log_failure(hand_log_error_, error);
+        }
+    }
     for (int seat = 0; seat < kMaxSeats; ++seat) hand_start_stacks_[at(seat)] = engine_.state().seats[at(seat)].stack;
     if (tournament()) engine_.set_level(clock_.on_hand_started());
     engine_.start_hand();
@@ -271,6 +306,7 @@ void LocalGameController::begin_hand() {
     early_fold_armed_ = false;
     bots_revealed_ = false;
     hand_mistakes_.clear();
+    hand_reviews_.clear();
     for (int seat = 1; seat < kMaxSeats; ++seat) bots_[at(seat)]->begin_hand(engine_.state().hand_number);
     bot_timer_ms_ = 0.0;
     after_state_change();
@@ -365,6 +401,9 @@ bool LocalGameController::submit_hero_action(const Action& action) {
     } else if (auto mistake = assess_hero_decision(view, hint, action)) {
         hand_mistakes_.push_back(*mistake);
     }
+    hand_reviews_.push_back(review_hero_decision(view, hint, action));
+    ++session_decisions_;
+    if (hand_reviews_.back().same_kind && !hand_reviews_.back().mistake) ++session_as_advised_;
     bot_timer_ms_ = 0.0;
     after_state_change();
     return true;
@@ -429,29 +468,32 @@ void LocalGameController::on_hand_finished() {
     for (const HeroMistake& mistake : hand_mistakes_) {
         ++session_mistakes_;
         session_ev_lost_ += mistake.ev_loss;
+        session_mistake_list_.push_back(mistake);  // Counted whether or not the hand can be logged
     }
 
     try {
         if (hand_logger_) {
-            const std::vector<HeroMistake> written = hand_logger_->write_hand(engine_.state(), log_context(true));
-            if (session_logger_) session_logger_->record_hand_mistakes(written);
-        } else if (session_logger_) {
-            session_logger_->record_hand_mistakes(hand_mistakes_);
+            (void)hand_logger_->write_hand(engine_.state(), log_context(true));
+            hand_log_error_.reset();  // Logging works, and any hands it had missed are written too
         }
     } catch (const std::exception& error) {
-        note_log_failure(error);
+        note_log_failure(hand_log_error_, error);
     }
+    if (session_log_error_) check_session_log();  // Its file can fail, and recover, on its own
 
     if (engine_.state().phase == GamePhase::SessionOver) write_session_summary();
 }
 
 void LocalGameController::write_session_summary() noexcept {
     if (session_written_ || engine_.state().hand_number == 0) return;
-    session_written_ = true;
     try {
-        if (session_logger_) session_logger_->write_session(engine_.session_summary(), log_context(false));
+        SessionLogger logger(starting_stacks_, session_log_path());
+        logger.record_hand_mistakes(session_mistake_list_);
+        logger.write_session(engine_.session_summary(), log_context(false));
+        session_written_ = true;  // Only now: a failure is tried again when the session is left
+        session_log_error_.reset();
     } catch (const std::exception& error) {
-        note_log_failure(error);
+        note_log_failure(session_log_error_, error);
     }
 }
 
@@ -554,8 +596,9 @@ void LocalGameController::rebuild_snapshot() {
     next.board = state.board;
     next.showdown = result && result->showdown;
     next.hand_mistakes = hand_mistakes_;
+    next.hand_reviews = hand_reviews_;
     next.action_log = build_action_log();
-    next.log_error = log_error_;
+    next.log_error = hand_log_error_ ? hand_log_error_ : session_log_error_;
     next.solver = solver_panel_;
 
     if (state.phase == GamePhase::SessionOver) {
@@ -585,6 +628,12 @@ void LocalGameController::rebuild_snapshot() {
         out.is_button = seat == state.button;
         out.is_to_act = state.to_act == seat;
         out.holds_cards = s.hole.has_value() && s.status != SeatStatus::Folded;
+        if (!finished) {
+            const auto last = std::find_if(state.actions.rbegin(), state.actions.rend(), [&](const ActionRecord& a) {
+                return a.seat == seat && a.street == state.street;
+            });
+            if (last != state.actions.rend()) out.last_action = seat_action(*last);
+        }
 
         const bool shown = result && result->showdown_ranks[at(seat)].has_value();
         if (s.hole && (seat == kHeroSeat || shown)) out.visible_hole = s.hole;
@@ -610,6 +659,7 @@ void LocalGameController::rebuild_snapshot() {
     }
     next.can_fold_early = next.phase == ControllerPhase::BotToAct && hero.hole && hero.status == SeatStatus::Active;
     next.early_fold_armed = early_fold_armed_;
+    next.can_skip_to_end = next.phase == ControllerPhase::BotToAct && hero.hole && hero.status == SeatStatus::Folded;
     next.bots_revealed = bots_revealed_;
 
     if (result) {
@@ -652,6 +702,8 @@ void LocalGameController::rebuild_snapshot() {
     if (summary.winner) next.session.winner = public_names_[at(*summary.winner)];
     next.session.mistakes = session_mistakes_ + (hand_handled_ ? 0 : static_cast<int>(hand_mistakes_.size()));
     next.session.ev_lost = session_ev_lost_;
+    next.session.decisions = session_decisions_;
+    next.session.decisions_as_advised = session_as_advised_;
     next.session.mode = active_setup_.mode;
     next.session.level_reached = tournament() ? clock_.level_index() + 1 : 1;
     next.session.hero_place = hero_place(summary);
