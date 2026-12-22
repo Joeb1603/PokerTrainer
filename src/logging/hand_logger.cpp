@@ -39,11 +39,23 @@ std::string cards_text(const std::array<Card, 2>& cards) { return cards[0].to_st
 
 std::string ante_code(AnteType type) { return type == AnteType::BigBlind ? "bb" : "each"; }
 
+// Whether the file ends partway through a line, as a write cut short by a full disk or
+// a crash leaves it.
+bool ends_mid_line(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in || in.tellg() <= 0) return false;
+    in.seekg(-1, std::ios::end);
+    char last = '\n';
+    return in.get(last) && last != '\n';
+}
+
 std::ofstream open_for_append(const std::filesystem::path& path) {
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
+    const bool torn = std::filesystem::is_regular_file(path) && ends_mid_line(path);
     // Binary, so lines end in \n on every platform.
     std::ofstream out(path, std::ios::app | std::ios::binary);
     if (!out) throw std::runtime_error("Cannot open log file: " + path.string());
+    if (torn) out << '\n';  // So the next line stands alone
     return out;
 }
 
@@ -147,8 +159,7 @@ std::string make_session_id() {
     return std::format("{:%Y%m%dT%H%M%SZ}-{:04x}", now, entropy() & 0xFFFFu);
 }
 
-std::optional<HeroMistake> assess_hero_decision(const PlayerView& view, const HintRecommendation& hint,
-                                                const Action& taken) {
+DecisionReview review_hero_decision(const PlayerView& view, const HintRecommendation& hint, const Action& taken) {
     const std::optional<double> taken_ev = ev_of_action(hint, view, taken);
     const std::optional<double> best_ev = ev_of_action(hint, view, hint.action);
     const double loss = taken_ev && best_ev ? std::max(0.0, *best_ev - *taken_ev) : 0.0;
@@ -157,10 +168,24 @@ std::optional<HeroMistake> assess_hero_decision(const PlayerView& view, const Hi
     const bool lost_enough = loss >= kMistakeEvGapBigBlinds * view.big_blind;
     const bool unknown_and_different =
         (!taken_ev || !best_ev) && classify(taken, view.legal) != classify(hint.action, view.legal);
-    if (!folded_for_free && !lost_enough && !unknown_and_different) return std::nullopt;
 
-    return HeroMistake{view.street,      taken_code(view, taken), hint.best_action, hint.equity_pct,
-                       hint.pot_odds_pct, hint.mdf_pct,            loss,             hint.rationale};
+    DecisionReview review;
+    review.street = view.street;
+    review.taken = taken_code(view, taken);
+    review.recommended = hint.best_action;
+    review.rationale = hint.rationale;
+    review.ev_loss = loss;
+    review.same_kind = classify(taken, view.legal) == classify(hint.action, view.legal);
+    review.mistake = folded_for_free || lost_enough || unknown_and_different;
+    return review;
+}
+
+std::optional<HeroMistake> assess_hero_decision(const PlayerView& view, const HintRecommendation& hint,
+                                                const Action& taken) {
+    DecisionReview review = review_hero_decision(view, hint, taken);
+    if (!review.mistake) return std::nullopt;
+    return HeroMistake{review.street,     std::move(review.taken), std::move(review.recommended), hint.equity_pct,
+                       hint.pot_odds_pct, hint.mdf_pct,            review.ev_loss,                std::move(review.rationale)};
 }
 
 std::string serialize_hand(const GameState& state, const HandLogContext& context) {
@@ -256,7 +281,7 @@ std::string serialize_hand(const GameState& state, const HandLogContext& context
     return to_line(root);
 }
 
-HandLogger::HandLogger(const std::filesystem::path& path) : out_(open_for_append(path)) {}
+HandLogger::HandLogger(const std::filesystem::path& path) : path_(path), out_(open_for_append(path)) {}
 
 std::optional<HeroMistake> HandLogger::record_hero_decision(const PlayerView& view, const HintRecommendation& hint,
                                                             const Action& taken) {
@@ -267,8 +292,25 @@ std::optional<HeroMistake> HandLogger::record_hero_decision(const PlayerView& vi
 
 std::vector<HeroMistake> HandLogger::write_hand(const GameState& state, HandLogContext context) {
     context.hero_mistakes = pending_mistakes_;
-    write_line(out_, serialize_hand(state, context));
-    return std::exchange(pending_mistakes_, {});
+    std::string line = serialize_hand(state, context);  // Throws before anything changes
+    std::vector<HeroMistake> mistakes = std::exchange(pending_mistakes_, {});  // Never carried into the next hand
+    unwritten_.push_back(std::move(line));
+
+    // A failed stream stays failed, so a disk that was full for one hand would end the
+    // log for good: start again on a fresh one.
+    if (!out_.is_open()) out_ = open_for_append(path_);
+    while (!unwritten_.empty()) {
+        try {
+            write_line(out_, unwritten_.front());
+        } catch (...) {
+            // Closed now, while its buffer still can't be written: closing it once there is
+            // room again would write that buffer, and the retry would log the hand twice.
+            out_.close();
+            throw;
+        }
+        unwritten_.pop_front();
+    }
+    return mistakes;
 }
 
 SessionLogger::SessionLogger(const std::array<int, kMaxSeats>& starting_stacks, const std::filesystem::path& path)

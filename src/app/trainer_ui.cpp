@@ -167,6 +167,22 @@ void push_button_color(float hue) {
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, static_cast<ImVec4>(ImColor::HSV(hue, 0.65f, 0.82f)));
 }
 
+// An action key held or tapped as the last decision went through must not act on the
+// next one before the player has seen it.
+constexpr double kKeyGuardSeconds = 0.25;
+
+// "about 35 chips (1.8 BB)", or empty when the cost is nothing or unknown.
+std::string cost_text(double ev_loss, int big_blind) {
+    if (ev_loss < 0.5) return {};
+    char text[64];
+    if (big_blind > 0) {
+        std::snprintf(text, sizeof text, "about %.0f chips (%.1f BB)", ev_loss, ev_loss / big_blind);
+    } else {
+        std::snprintf(text, sizeof text, "about %.0f chips", ev_loss);
+    }
+    return text;
+}
+
 void draw_payout_lines(const TableSnapshot& s) {
     std::string text;
     for (const PayoutLine& line : s.payouts) {
@@ -304,10 +320,34 @@ std::string action_code_text(const std::string& code) {
     }
 }
 
+std::string stack_text(int chips, int big_blind) {
+    std::string text = std::to_string(chips);
+    if (big_blind <= 0) return text;
+    char bb[32];
+    // Tenths only where they matter, and only when there are any.
+    const int tenths = static_cast<int>(std::lround(10.0 * chips / big_blind));
+    if (tenths >= 1000 || tenths % 10 == 0) {
+        std::snprintf(bb, sizeof bb, " (%.0f BB)", static_cast<double>(chips) / big_blind);
+    } else {
+        std::snprintf(bb, sizeof bb, " (%.1f BB)", tenths / 10.0);
+    }
+    return text + bb;
+}
+
 TrainerUi::TrainerUi(IGameController& controller, UiFonts fonts, float scale)
     : controller_(controller), fonts_(fonts), scale_(scale) {}
 
+TrainerUi::ConsoleKey TrainerUi::console_key() const {
+    const TableSnapshot& s = controller_.snapshot();
+    return {s.phase, s.hand_number, s.action_log.size(), s.early_fold_armed};
+}
+
+bool TrainerUi::click_was_meant() const {
+    return ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] < 2 || clicked_over_ == console_key();
+}
+
 void TrainerUi::draw() {
+    if (ImGui::GetIO().MouseClickedCount[ImGuiMouseButton_Left] == 1) clicked_over_ = console_key();
     handle_shortcuts();
 
     const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -339,7 +379,10 @@ void TrainerUi::draw_setup() {
 
 void TrainerUi::handle_shortcuts() {
     if (ImGui::GetIO().WantTextInput || setup_panel_.is_open()) return;
-    if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && controller_.snapshot().phase == ControllerPhase::HandComplete) {
+    if (!ImGui::IsKeyPressed(ImGuiKey_Space, false)) return;
+    if (controller_.snapshot().can_skip_to_end) {
+        (void)controller_.skip_to_hand_end();
+    } else if (controller_.snapshot().phase == ControllerPhase::HandComplete) {
         (void)controller_.next_hand();
     }
 }
@@ -435,12 +478,8 @@ void TrainerUi::draw_seat(ImDrawList* dl, const SeatSnapshot& seat, int index, c
     }
 
     line_y += name_size + u(4.0f);
-    text_at(dl, fonts_.regular, small, {text_x, line_y}, kText, std::to_string(seat.stack));
-    if (seat.style) {
-        // Right-aligned on the stack line, under the position pill.
-        const float style_w = text_size(fonts_.bold, small, *seat.style).x;
-        text_at(dl, fonts_.bold, small, {max.x - style_w - u(8.0f), line_y}, out ? kMuted : kActing, *seat.style);
-    }
+    text_at(dl, fonts_.regular, small, {text_x, line_y}, kText,
+            stack_text(seat.stack, controller_.snapshot().big_blind));
     line_y += small + u(3.0f);
 
     std::string status;
@@ -459,8 +498,14 @@ void TrainerUi::draw_seat(ImDrawList* dl, const SeatSnapshot& seat, int index, c
     } else if (seat.is_to_act) {
         status = "To act";
         status_color = kActing;
+    } else if (seat.last_action) {
+        status = *seat.last_action;
+        status_color = kText;
     }
     if (!status.empty()) text_at(dl, fonts_.bold, small, {text_x, line_y}, status_color, status);
+    if (seat.style) {
+        text_at(dl, fonts_.bold, small, {text_x, line_y + small + u(3.0f)}, out ? kMuted : kActing, *seat.style);
+    }
 
     const TableSnapshot& table = controller_.snapshot();
     const std::optional<std::string>& hand_name = seat.shown_hand || !is_hero ? seat.shown_hand : table.hero_hand;
@@ -553,7 +598,7 @@ void TrainerUi::draw_console(float x, float y, float w, float h) {
 
     if (s.phase == ControllerPhase::SessionOver) {
         push_button_color(0.33f);
-        if (ImGui::Button("Start New Game", {u(240.0f), row_h})) open_setup();
+        if (ImGui::Button("Start New Game", {u(240.0f), row_h}) && click_was_meant()) open_setup();
         ImGui::PopStyleColor(3);
         reveal_button();
         ImGui::SameLine();
@@ -584,18 +629,29 @@ void TrainerUi::draw_console(float x, float y, float w, float h) {
         draw_payout_lines(s);
     } else if (s.phase == ControllerPhase::HandComplete) {
         push_button_color(0.33f);
-        if (ImGui::Button("Next Hand  (Space)", {u(240.0f), row_h})) (void)controller_.next_hand();
+        if (ImGui::Button("Next Hand  (Space)", {u(240.0f), row_h}) && click_was_meant()) (void)controller_.next_hand();
         ImGui::PopStyleColor(3);
         reveal_button();
         draw_payout_lines(s);
     } else if (s.phase == ControllerPhase::BotToAct) {
         if (s.early_fold_armed) {
             push_button_color(0.0f);
-            if (ImGui::Button("Cancel Early Fold", {u(180.0f), row_h})) (void)controller_.set_early_fold(false);
+            if (ImGui::Button("Cancel Early Fold", {u(180.0f), row_h}) && click_was_meant()) {
+                (void)controller_.set_early_fold(false);
+            }
             ImGui::PopStyleColor(3);
             ImGui::SameLine();
         } else if (s.can_fold_early) {
-            if (ImGui::Button("Fold Early", {u(180.0f), row_h})) (void)controller_.set_early_fold(true);
+            if (ImGui::Button("Fold Early", {u(180.0f), row_h}) && click_was_meant()) (void)controller_.set_early_fold(true);
+            ImGui::SameLine();
+        } else if (s.can_skip_to_end) {
+            // The snapshot changes under this frame, so nothing below may use it.
+            if (ImGui::Button("Skip to Result  (Space)", {u(240.0f), row_h}) && click_was_meant() &&
+                controller_.skip_to_hand_end()) {
+                ImGui::End();
+                return;
+            }
+            wrapped_tooltip("You have folded: plays the rest of the hand at once.");
             ImGui::SameLine();
         }
         ImGui::AlignTextToFramePadding();
@@ -617,25 +673,43 @@ void TrainerUi::draw_console(float x, float y, float w, float h) {
         if (key != raise_key_) {
             raise_key_ = key;
             raise_to_ = legal.min_raise_to;
+            decision_shown_at_ = ImGui::GetTime();
         }
         raise_to_ = std::clamp(raise_to_, legal.min_raise_to, std::max(legal.min_raise_to, legal.max_raise_to));
 
         std::optional<Action> chosen;
+        const auto key_pressed = [&](ImGuiKey k) {
+            const ImGuiIO& io = ImGui::GetIO();
+            return !io.WantTextInput && !setup_panel_.is_open() && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper &&
+                   ImGui::GetTime() - decision_shown_at_ >= kKeyGuardSeconds && ImGui::IsKeyPressed(k, false);
+        };
+
+        // The sizing keys come first, so R after 3 in one frame uses the new size.
+        if (can_raise) {
+            constexpr std::array<std::pair<ImGuiKey, double>, 4> kSizeKeys{
+                {{ImGuiKey_1, 0.25}, {ImGuiKey_2, 0.5}, {ImGuiKey_3, 0.75}, {ImGuiKey_4, 1.0}}};
+            for (const auto& [k, fraction] : kSizeKeys) {
+                if (key_pressed(k)) raise_to_ = quick_bet_to(legal, s.current_bet, s.pots.total, fraction, s.raise_cap_to);
+            }
+        }
 
         push_button_color(0.0f);
         if (sized_button("Fold", legal.allows(ActionType::Fold), u(120.0f), row_h)) chosen = Action{ActionType::Fold};
+        wrapped_tooltip("Key: F, unless you can check for free.");
         ImGui::PopStyleColor(3);
         ImGui::SameLine();
 
         push_button_color(0.58f);
         if (legal.allows(ActionType::Check)) {
             if (sized_button("Check", true, u(150.0f), row_h)) chosen = Action{ActionType::Check};
+            wrapped_tooltip("Key: C");
         } else {
             const std::string label = "Call " + std::to_string(legal.call_amount) +
                                       (legal.call_amount == s.seats[kHeroSeat].stack ? " (All-In)" : "");
             if (sized_button(label.c_str(), legal.allows(ActionType::Call), u(150.0f), row_h)) {
                 chosen = Action{ActionType::Call};
             }
+            wrapped_tooltip("Key: C");
         }
         ImGui::PopStyleColor(3);
         ImGui::SameLine();
@@ -647,6 +721,7 @@ void TrainerUi::draw_console(float x, float y, float w, float h) {
                                                         "%)"
                                                   : "Raise";
         if (sized_button(raise_label.c_str(), can_raise, u(200.0f), row_h)) chosen = Action{raise_type, raise_to_};
+        wrapped_tooltip("Key: R. Keys 1 to 4 set the size to 25%, 50%, 75% or 100% of the pot.");
         ImGui::PopStyleColor(3);
         ImGui::SameLine();
 
@@ -682,10 +757,14 @@ void TrainerUi::draw_console(float x, float y, float w, float h) {
         if (ImGui::Button("All-In", {u(68.0f), 0.0f})) raise_to_ = legal.max_raise_to;
         ImGui::EndDisabled();
 
-        if (const SolverAdvice* solved = solver_advice()) {
+        std::optional<Action> advised;  // What the button below plays
+        if (quiz_mode_) {
+            ImGui::TextColored(kMutedText, "Quiz: the advice is hidden until you act.");
+        } else if (const SolverAdvice* solved = solver_advice()) {
             // Solver mode, Baseline selected and the solve for this decision done.
             const std::string gto_label = "Play GTO: " + solved->best_label + " (solver)";
-            if (ImGui::Button(gto_label.c_str(), {u(420.0f), u(30.0f)})) chosen = solved->best;
+            advised = solved->best;
+            if (ImGui::Button(gto_label.c_str(), {u(420.0f), u(30.0f)})) chosen = advised;
             wrapped_tooltip(kSolverMistakesNote);
         } else if (s.hint) {
             // Follows the "Advice:" selector; Baseline when no line is selected or available.
@@ -693,15 +772,34 @@ void TrainerUi::draw_console(float x, float y, float w, float h) {
             const std::string name = line ? "Play vs " + label_of(line->versus) : "Play GTO";
             const std::string& best = line ? line->best_action : s.hint->best_action;
             const std::string gto_label = show_advisor_ ? name + ": " + best : name;
-            if (ImGui::Button(gto_label.c_str(), {u(420.0f), u(30.0f)})) chosen = line ? line->action : s.hint->action;
+            advised = line ? line->action : s.hint->action;
+            if (ImGui::Button(gto_label.c_str(), {u(420.0f), u(30.0f)})) chosen = advised;
+            wrapped_tooltip("Key: G");
         }
 
+        if (chosen && !click_was_meant()) chosen.reset();
+        if (!chosen) {
+            if (key_pressed(ImGuiKey_F) && legal.allows(ActionType::Fold) && !legal.allows(ActionType::Check)) {
+                chosen = Action{ActionType::Fold};
+            } else if (key_pressed(ImGuiKey_C)) {
+                if (legal.allows(ActionType::Check)) {
+                    chosen = Action{ActionType::Check};
+                } else if (legal.allows(ActionType::Call)) {
+                    chosen = Action{ActionType::Call};
+                }
+            } else if (key_pressed(ImGuiKey_R) && can_raise) {
+                chosen = Action{raise_type, raise_to_};
+            } else if (key_pressed(ImGuiKey_G)) {
+                chosen = advised;
+            }
+        }
         if (chosen) (void)controller_.submit_hero_action(*chosen);
     }
 
     if (s.log_error) {
-        if (s.phase == ControllerPhase::HeroToAct && s.hint) ImGui::SameLine();  // No spare row under the button
-        ImGui::TextColored(kWarnText, "Logging is off: %s", s.log_error->c_str());
+        // No spare row under the button
+        if (s.phase == ControllerPhase::HeroToAct && (s.hint || quiz_mode_)) ImGui::SameLine();
+        ImGui::TextColored(kWarnText, "Logging failed, will retry: %s", s.log_error->c_str());
     }
     ImGui::End();
 }
@@ -740,7 +838,7 @@ void TrainerUi::draw_sidebar(float x, float y, float w, float h) {
     draw_random_personalities_toggle();
     ImGui::Separator();
 
-    if (show_advisor_) draw_advisor();
+    if (show_advisor_ || quiz_mode_) draw_advisor();
     draw_action_log();
     ImGui::End();
 }
@@ -790,6 +888,14 @@ void TrainerUi::draw_random_personalities_toggle() {
     if (ImGui::Checkbox("Show styles", &show_styles)) controller_.set_show_bot_styles(show_styles);
     ImGui::EndDisabled();
     wrapped_tooltip(kShowStylesHelp);
+    draw_quiz_toggle();
+}
+
+void TrainerUi::draw_quiz_toggle() {
+    ImGui::SameLine();
+    ImGui::Checkbox("Quiz mode", &quiz_mode_);
+    wrapped_tooltip("Hides the advice until you have acted, then grades each decision against the Baseline advice, with the "
+                    "reason and what it cost, and keeps a score for the session.");
 }
 
 const AdviceLine* TrainerUi::selected_line(const HintRecommendation& hint) const {
@@ -819,6 +925,12 @@ void TrainerUi::draw_advisor() {
 
 void TrainerUi::draw_advisor_body(bool compact) {
     const TableSnapshot& s = controller_.snapshot();
+    if (quiz_mode_) {
+        // Nothing about the decision to make may show here, solver output included.
+        draw_reviews();
+        ImGui::Separator();
+        return;
+    }
     if (s.hint) {
         const HintRecommendation& hint = *s.hint;
         const AdviceLine* line = selected_line(hint);
@@ -951,12 +1063,67 @@ void TrainerUi::draw_advisor_body(bool compact) {
     for (const HeroMistake& mistake : s.hand_mistakes) {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, kWarnText);
-        ImGui::TextWrapped("Flagged (%s): you played %s, advised %s (judged vs Baseline)",
+        const std::string cost = cost_text(mistake.ev_loss, s.big_blind);
+        ImGui::TextWrapped("Flagged (%s): you played %s, advised %s%s (judged vs Baseline)",
                            std::string(to_string(mistake.street)).c_str(), action_code_text(mistake.taken).c_str(),
-                           mistake.recommended.c_str());
+                           mistake.recommended.c_str(), cost.empty() ? "" : (", cost " + cost).c_str());
         ImGui::PopStyleColor();
+        wrapped_tooltip(mistake.rationale.c_str());
     }
     ImGui::Separator();
+}
+
+void TrainerUi::draw_reviews() {
+    const TableSnapshot& s = controller_.snapshot();
+    if (s.phase == ControllerPhase::HeroToAct) {
+        ImGui::PushFont(fonts_.bold);
+        ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+        ImGui::TextWrapped("Quiz: what would you do?");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+    } else if (s.hand_reviews.empty()) {
+        ImGui::TextColored(kMutedText, "Your decisions are graded here.");
+    }
+
+    for (std::size_t i = 0; i < s.hand_reviews.size(); ++i) {
+        const DecisionReview& review = s.hand_reviews[i];
+        const std::string cost = cost_text(review.ev_loss, s.big_blind);
+        std::string line = std::string(to_string(review.street)) + ": ";
+        ImVec4 color = kAccentText;
+        if (review.mistake) {
+            line += "mistake. You played " + action_code_text(review.taken) + ", advised " + review.recommended;
+            if (!cost.empty()) line += ", cost " + cost;
+            color = kWarnText;
+        } else if (review.same_kind) {
+            line += action_code_text(review.taken) + " agrees with the advice (" + review.recommended + ")";
+        } else {
+            line += "close. You played " + action_code_text(review.taken) + ", advised " + review.recommended;
+            if (!cost.empty()) line += ", worth " + cost + " more";
+            color = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        ImGui::TextWrapped("%s", line.c_str());
+        ImGui::PopStyleColor();
+        // The latest reason in full; the earlier ones on hover.
+        if (i + 1 == s.hand_reviews.size()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, kMutedText);
+            ImGui::TextWrapped("%s", review.rationale.c_str());
+            ImGui::PopStyleColor();
+        } else {
+            wrapped_tooltip(review.rationale.c_str());
+        }
+    }
+
+    if (s.session.decisions > 0) {
+        const double share = 100.0 * s.session.decisions_as_advised / s.session.decisions;
+        ImGui::Spacing();
+        ImGui::TextWrapped("Session: %d of %d as advised (%.0f%%), %d flagged, about %.0f chips given up",
+                           s.session.decisions_as_advised, s.session.decisions, share, s.session.mistakes,
+                           s.session.ev_lost);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, kMutedText);
+    ImGui::TextWrapped("Graded against Baseline's heuristic EVs vs assumed ranges. Not solver output.");
+    ImGui::PopStyleColor();
 }
 
 void TrainerUi::draw_solver_toggle() {

@@ -51,6 +51,8 @@ constexpr ImVec2 kAdviceManiac{1182.0f, 143.0f};
 constexpr ImVec2 kRandomPersonalities{1060.0f, 166.0f};
 // The "Show styles" checkbox, on its own row under that.
 constexpr ImVec2 kShowStyles{1060.0f, 189.0f};
+// The "Quiz mode" checkbox, beside it.
+constexpr ImVec2 kQuizMode{1172.0f, 189.0f};
 // The "Versus types" Station row, with set_lines()'s hint (its one-line rationale).
 constexpr ImVec2 kVersusStation{1040.0f, 360.0f};
 // The tournament clock's Pause button, third line of the felt's top-left corner.
@@ -69,6 +71,7 @@ public:
     int next_hand_calls = 0;
     int new_session_calls = 0;
     int reveal_calls = 0;
+    int skip_calls = 0;
     std::vector<bool> early_fold_requests;
 
     const TableSnapshot& snapshot() const override { return table; }
@@ -87,6 +90,10 @@ public:
     }
     bool next_hand() override {
         ++next_hand_calls;
+        return true;
+    }
+    bool skip_to_hand_end() override {
+        ++skip_calls;
         return true;
     }
     void new_session() override { ++new_session_calls; }
@@ -168,7 +175,31 @@ protected:
         ImGui::Render();
     }
 
+    // A click on its own: enough time has passed that it can't be half of a double-click,
+    // and that a new decision accepts keys.
     void click(ImVec2 pos) {
+        wait(0.5f);
+        click_again(pos);
+    }
+
+    void wait(float seconds) {
+        ImGuiIO& io = ImGui::GetIO();
+        frame();
+        io.DeltaTime = seconds;
+        frame();
+        io.DeltaTime = 1.0f / 60.0f;
+    }
+
+    void press(ImGuiKey key) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(key, true);
+        frame();
+        io.AddKeyEvent(key, false);
+        frame();
+    }
+
+    // A click right after the last one: the second half of a double-click.
+    void click_again(ImVec2 pos) {
         ImGuiIO& io = ImGui::GetIO();
         io.AddMousePosEvent(pos.x, pos.y);
         frame();
@@ -574,6 +605,175 @@ TEST_F(UiTest, FoldEarlyIsAbsentWhenHeroCannotUseIt) {
     fake_.table.can_fold_early = false;
     click(kFoldEarly);
     EXPECT_TRUE(fake_.early_fold_requests.empty());
+}
+
+TEST_F(UiTest, DoubleClickOnNextHandDoesNotFoldTheNewHand) {
+    const TableSnapshot hero_turn = fake_.table;
+    fake_.table.phase = ControllerPhase::HandComplete;
+    fake_.table.legal = {};
+    click(kFold);  // Inside Next Hand too
+    EXPECT_EQ(fake_.next_hand_calls, 1);
+
+    // The new hand reaches Hero at once, with Fold where Next Hand was.
+    fake_.table = hero_turn;
+    fake_.table.hand_number = 2;
+    click_again(kFold);
+    EXPECT_TRUE(fake_.submitted.empty());
+
+    click(kFold);  // A click of its own still folds
+    ASSERT_EQ(fake_.submitted.size(), 1u);
+    EXPECT_EQ(fake_.submitted[0].type, ActionType::Fold);
+}
+
+TEST_F(UiTest, DoubleClickOnFoldDoesNotSkipOrDeal) {
+    click(kFold);
+    ASSERT_EQ(fake_.submitted.size(), 1u);
+    fake_.table.phase = ControllerPhase::BotToAct;
+    fake_.table.legal = {};
+    fake_.table.waiting_on = "Nit";
+    fake_.table.can_skip_to_end = true;
+    click_again(kFold);
+    EXPECT_EQ(fake_.skip_calls, 0);
+    fake_.table.can_skip_to_end = false;
+    fake_.table.phase = ControllerPhase::HandComplete;
+    click_again(kFold);
+    EXPECT_EQ(fake_.next_hand_calls, 0);
+}
+
+TEST_F(UiTest, FastClicksOnTheSameDecisionAllCount) {
+    click(kQuick50);
+    click_again(kQuick50);
+    click_again(kRaise);
+    ASSERT_EQ(fake_.submitted.size(), 1u);
+    EXPECT_EQ(fake_.submitted[0].amount, 300);
+}
+
+TEST_F(UiTest, SkipToResultByButtonAndSpace) {
+    fake_.table.phase = ControllerPhase::BotToAct;
+    fake_.table.legal = {};
+    fake_.table.waiting_on = "Nit";
+    press_space();
+    click(kFoldEarly);
+    EXPECT_EQ(fake_.skip_calls, 0);  // Still in the hand
+
+    fake_.table.can_skip_to_end = true;
+    click(kFoldEarly);
+    EXPECT_EQ(fake_.skip_calls, 1);
+    press_space();
+    EXPECT_EQ(fake_.skip_calls, 2);
+    EXPECT_EQ(fake_.next_hand_calls, 0);
+}
+
+TEST_F(UiTest, ActionKeysPlayTheirActions) {
+    set_hint({ActionType::Raise, 500});
+    wait(0.5f);
+    press(ImGuiKey_F);
+    press(ImGuiKey_C);
+    press(ImGuiKey_R);
+    press(ImGuiKey_2);
+    EXPECT_EQ(fake_.submitted.size(), 3u);  // A size key only sets the size
+    press(ImGuiKey_R);
+    press(ImGuiKey_G);
+    ASSERT_EQ(fake_.submitted.size(), 5u);
+    EXPECT_EQ(fake_.submitted[0].type, ActionType::Fold);
+    EXPECT_EQ(fake_.submitted[1].type, ActionType::Call);
+    EXPECT_EQ(fake_.submitted[2].type, ActionType::Raise);
+    EXPECT_EQ(fake_.submitted[2].amount, 200);
+    EXPECT_EQ(fake_.submitted[3].amount, 300);
+    EXPECT_EQ(fake_.submitted[4].amount, 500);
+}
+
+TEST_F(UiTest, ActionKeysNeverFoldForFreeOrActOnAnUnseenDecision) {
+    fake_.table.legal.mask = mask_of({ActionType::Fold, ActionType::Check, ActionType::Bet, ActionType::AllIn});
+    fake_.table.legal.call_amount = 0;
+    fake_.table.current_bet = 0;
+    wait(0.5f);
+    press(ImGuiKey_F);
+    EXPECT_TRUE(fake_.submitted.empty());
+    press(ImGuiKey_C);
+    ASSERT_EQ(fake_.submitted.size(), 1u);
+    EXPECT_EQ(fake_.submitted[0].type, ActionType::Check);
+
+    fake_.table.action_log.push_back("b");  // The next decision, reached at once
+    frame();
+    press(ImGuiKey_C);
+    EXPECT_EQ(fake_.submitted.size(), 1u);
+    wait(0.5f);
+    press(ImGuiKey_C);
+    EXPECT_EQ(fake_.submitted.size(), 2u);
+
+    fake_.table.phase = ControllerPhase::BotToAct;
+    fake_.table.legal = {};
+    fake_.table.waiting_on = "Nit";
+    wait(0.5f);
+    press(ImGuiKey_C);
+    EXPECT_EQ(fake_.submitted.size(), 2u);
+}
+
+TEST_F(UiTest, ActionKeysDoNothingBehindTheNewGameScreen) {
+    ui_->open_setup();
+    wait(0.5f);
+    for (const ImGuiKey key : {ImGuiKey_F, ImGuiKey_C, ImGuiKey_R}) press(key);
+    EXPECT_TRUE(fake_.submitted.empty());
+}
+
+TEST_F(UiTest, QuizModeHidesTheAdviceThenGradesTheDecision) {
+    set_lines();
+    set_solver(SolverState::Done);
+    fake_.table.hint->rationale = "secret reason";
+    EXPECT_NE(drawn_text().find("RAISE to 500"), std::string::npos);
+
+    click(kQuizMode);
+    ASSERT_TRUE(ui_->quiz_mode());
+    std::string text = drawn_text();
+    for (const char* leak : {"RAISE to 500", "secret reason", "Play GTO", "Versus types", "Solver (approximate)", "Pot odds"}) {
+        EXPECT_EQ(text.find(leak), std::string::npos) << leak;
+    }
+    wait(0.5f);
+    press(ImGuiKey_G);
+    click(kPlayGto);
+    EXPECT_TRUE(fake_.submitted.empty());
+
+    // After the decision: the verdict, the cost, the reason and the score.
+    DecisionReview review;
+    review.street = Street::Flop;
+    review.taken = "C100";
+    review.recommended = "FOLD";
+    review.rationale = "the reason";
+    review.ev_loss = 50.0;
+    review.mistake = true;
+    fake_.table.hand_reviews = {review};
+    fake_.table.session.decisions = 4;
+    fake_.table.session.decisions_as_advised = 3;
+    fake_.table.hint.reset();
+    fake_.table.phase = ControllerPhase::BotToAct;
+    fake_.table.legal = {};
+    fake_.table.waiting_on = "Nit";
+    text = drawn_text();
+    EXPECT_NE(text.find("CALL 100"), std::string::npos) << text;
+    EXPECT_NE(text.find("about 50 chips (2.5 BB)"), std::string::npos) << text;
+    EXPECT_NE(text.find("the reason"), std::string::npos) << text;
+    EXPECT_NE(text.find("3 of 4 as advised (75%)"), std::string::npos) << text;
+}
+
+TEST_F(UiTest, QuizModeWorksWithTheAdvisorHidden) {
+    click(kAdvisorToggle);
+    click(kQuizMode);
+    EXPECT_NE(drawn_text().find("Quiz: what would you do?"), std::string::npos);
+}
+
+TEST_F(UiTest, FlaggedMistakeShowsItsCost) {
+    fake_.table.hand_mistakes.push_back({Street::Flop, "C40", "FOLD", 20.0, 30.0, 60.0, 25.0, "why"});
+    EXPECT_NE(drawn_text().find("cost about 25 chips"), std::string::npos);
+}
+
+TEST(TrainerUiText, StacksInChipsAndBigBlinds) {
+    EXPECT_EQ(stack_text(2000, 20), "2000 (100 BB)");
+    EXPECT_EQ(stack_text(250, 20), "250 (12.5 BB)");
+    EXPECT_EQ(stack_text(240, 20), "240 (12 BB)");
+    EXPECT_EQ(stack_text(2005, 20), "2005 (100 BB)");
+    EXPECT_EQ(stack_text(0, 20), "0 (0 BB)");
+    EXPECT_EQ(stack_text(500, 0), "500");
 }
 
 TEST_F(UiTest, RevealButtonWorksOnceAtTheEndOfAHand) {

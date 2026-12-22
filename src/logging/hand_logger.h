@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -29,6 +31,19 @@ struct HeroMistake {
     double ev_loss = 0.0;  // Estimated chips given up against the hint
     std::string rationale;
 };
+
+// Any Hero decision against the hint, mistake or not, for reviewing it afterwards.
+struct DecisionReview {
+    Street street = Street::Preflop;
+    std::string taken;        // Action code as in the hand log, e.g. "C40"
+    std::string recommended;  // The hint's best_action text
+    std::string rationale;    // The hint's reasoning
+    double ev_loss = 0.0;     // Estimated chips given up against the hint, 0 if unknown
+    bool same_kind = false;   // Fold, check/call or bet/raise, as advised; the size may differ
+    bool mistake = false;     // assess_hero_decision's verdict
+};
+
+DecisionReview review_hero_decision(const PlayerView& view, const HintRecommendation& hint, const Action& taken);
 
 // Compares Hero's chosen action with the hint computed for the same view. Returns a
 // mistake if Hero folded when checking was free, or gave up at least
@@ -102,15 +117,21 @@ public:
 
     // Writes the finished hand with the noted mistakes, flushes so a crash loses
     // nothing, and returns those mistakes for SessionLogger. Any mistakes in
-    // `context` are replaced. Throws std::runtime_error if the write fails.
+    // `context` are replaced. Throws std::runtime_error if the write fails; the hand's
+    // line is then kept, and the next call writes it first (see unwritten()).
     std::vector<HeroMistake> write_hand(const GameState& state, HandLogContext context);
 
     // Drops mistakes noted for a hand that will never be written, such as one
     // abandoned by resetting the session.
     void discard_pending_mistakes() { pending_mistakes_.clear(); }
 
+    // Hands whose write failed, waiting for one that succeeds.
+    std::size_t unwritten() const { return unwritten_.size(); }
+
 private:
+    std::filesystem::path path_;
     std::ofstream out_;
+    std::deque<std::string> unwritten_;
     std::vector<HeroMistake> pending_mistakes_;
 };
 

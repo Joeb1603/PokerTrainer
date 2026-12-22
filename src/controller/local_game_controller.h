@@ -73,6 +73,7 @@ public:
     [[nodiscard]] bool next_hand() override;
     [[nodiscard]] bool set_early_fold(bool armed) override;
     [[nodiscard]] bool reveal_bot_hands() override;
+    [[nodiscard]] bool skip_to_hand_end() override;
     void new_session() override;
 
     void set_bot_delay_ms(double delay_ms) override { bot_delay_ms_ = delay_ms; }
@@ -95,6 +96,7 @@ private:
     // Builds the five bots: the classic lineup, or a random one from lineup_rng_.
     void build_bots(bool random);
     void open_session();
+    std::filesystem::path session_log_path() const;
     void begin_hand();
     void play_one_bot_action();
     void after_state_change();
@@ -127,14 +129,17 @@ private:
     TournamentClock clock_;
     std::array<int, kMaxSeats> hand_start_stacks_{};  // Before the latest hand's blinds and antes
 
-    std::optional<HandLogger> hand_logger_;
-    std::optional<SessionLogger> session_logger_;
+    std::optional<HandLogger> hand_logger_;  // Absent while its file cannot be opened
     std::string session_id_;
     bool session_written_ = false;
     bool hand_handled_ = true;
     int session_mistakes_ = 0;
     double session_ev_lost_ = 0.0;
+    int session_decisions_ = 0;
+    int session_as_advised_ = 0;
+    std::vector<HeroMistake> session_mistake_list_;  // Of finished hands, for the session line
     std::vector<HeroMistake> hand_mistakes_;
+    std::vector<DecisionReview> hand_reviews_;
 
     // The view and hint for Hero's pending decision, kept for record_hero_decision.
     std::optional<PlayerView> hero_view_;

@@ -1027,6 +1027,134 @@ TEST_F(Controller, UnwritableLogDirectoryIsReportedButPlayContinues) {
     EXPECT_NE(c.snapshot().phase, ControllerPhase::BotToAct);
 }
 
+TEST_F(Controller, LoggingRecoversOnceTheFolderCanBeUsed) {
+    fs::create_directories(dir_);
+    std::ofstream(dir_ / "blocked").put('x');
+    ControllerOptions o = options();
+    o.log_dir = dir_ / "blocked";
+    LocalGameController c(o);
+    const auto fold_out = [&] { play_hand_out(c, [](const TableSnapshot& s) { return passive(s.legal); }); };
+    fold_out();
+    ASSERT_TRUE(c.snapshot().log_error.has_value());
+
+    fs::remove(dir_ / "blocked");  // The next hand can open its log
+    ASSERT_EQ(c.snapshot().phase, ControllerPhase::HandComplete);
+    ASSERT_TRUE(c.next_hand());
+    fold_out();
+    EXPECT_FALSE(c.snapshot().log_error.has_value());
+    EXPECT_EQ(read_json_lines(o.log_dir / "hand_history.jsonl").size(), 1u);
+}
+
+TEST_F(Controller, SkipToHandEndNeedsAFoldAndKeepsTheHandTheSame) {
+    // Two controllers on one seed: one watches the bots, the other skips.
+    ControllerOptions a = options();
+    a.seed = 31;
+    a.bot_delay_ms = 1.0;
+    a.instant_play = false;
+    ControllerOptions b = a;
+    b.log_dir = dir_ / "skip";
+    LocalGameController watched(a);
+    LocalGameController skipped(b);
+    int skips = 0;
+    for (int hand = 0; hand < 25; ++hand) {
+        for (LocalGameController* c : {&watched, &skipped}) {
+            while (c->snapshot().phase == ControllerPhase::BotToAct || c->snapshot().phase == ControllerPhase::HeroToAct) {
+                if (c->snapshot().phase == ControllerPhase::HeroToAct) {
+                    EXPECT_FALSE(c->skip_to_hand_end());
+                    const bool fold = c->snapshot().legal.allows(ActionType::Fold) && !c->snapshot().legal.allows(ActionType::Check);
+                    ASSERT_TRUE(c->submit_hero_action({fold ? ActionType::Fold : ActionType::Check}));
+                } else if (c == &skipped && c->snapshot().can_skip_to_end) {
+                    EXPECT_TRUE(c->skip_to_hand_end());
+                    EXPECT_NE(c->snapshot().phase, ControllerPhase::BotToAct);
+                    ++skips;
+                } else {
+                    EXPECT_EQ(c->snapshot().can_skip_to_end, c->snapshot().seats[kHeroSeat].status == SeatStatus::Folded);
+                    c->tick(5.0);
+                }
+            }
+        }
+        ASSERT_EQ(watched.snapshot().action_log, skipped.snapshot().action_log);
+        if (watched.snapshot().phase != ControllerPhase::HandComplete) break;
+        ASSERT_TRUE(watched.next_hand());
+        ASSERT_TRUE(skipped.next_hand());
+    }
+    EXPECT_GT(skips, 5);
+}
+
+TEST_F(Controller, ReviewsEveryDecisionAndCountsThem) {
+    LocalGameController c(options());
+    int decisions = 0;
+    int as_advised = 0;
+    for (int hand = 0; hand < 12 && c.snapshot().phase != ControllerPhase::SessionOver; ++hand) {
+        int in_hand = 0;
+        while (c.snapshot().phase == ControllerPhase::BotToAct || c.snapshot().phase == ControllerPhase::HeroToAct) {
+            if (c.snapshot().phase == ControllerPhase::BotToAct) {
+                c.tick(1000.0);
+                continue;
+            }
+            EXPECT_EQ(c.snapshot().hand_reviews.size(), static_cast<std::size_t>(in_hand));
+            // Follow the advice on even hands; call or check everything on odd ones.
+            const Action action = hand % 2 == 0 ? c.snapshot().hint->action : passive(c.snapshot().legal);
+            const std::string advice = c.snapshot().hint->best_action;
+            const std::string why = c.snapshot().hint->rationale;
+            ASSERT_TRUE(c.submit_hero_action(action));
+            ++in_hand;
+            ++decisions;
+            ASSERT_EQ(c.snapshot().hand_reviews.size(), static_cast<std::size_t>(in_hand));
+            const DecisionReview& review = c.snapshot().hand_reviews.back();
+            EXPECT_EQ(review.recommended, advice);
+            EXPECT_EQ(review.rationale, why);
+            if (hand % 2 == 0) {
+                EXPECT_TRUE(review.same_kind);
+                EXPECT_FALSE(review.mistake);
+            }
+            as_advised += review.same_kind && !review.mistake ? 1 : 0;
+        }
+        std::size_t flagged = 0;
+        for (const DecisionReview& review : c.snapshot().hand_reviews) flagged += review.mistake ? 1u : 0u;
+        EXPECT_EQ(flagged, c.snapshot().hand_mistakes.size());
+        EXPECT_EQ(c.snapshot().session.decisions, decisions);
+        EXPECT_EQ(c.snapshot().session.decisions_as_advised, as_advised);
+        if (c.snapshot().phase == ControllerPhase::HandComplete) {
+            ASSERT_TRUE(c.next_hand());
+            EXPECT_TRUE(c.snapshot().hand_reviews.empty() || c.snapshot().phase == ControllerPhase::HeroToAct);
+        }
+    }
+    EXPECT_GT(decisions, 5);
+    c.new_session();
+    EXPECT_EQ(c.snapshot().session.decisions, 0);
+}
+
+TEST_F(Controller, SeatsShowTheirLatestActionOnTheStreet) {
+    ControllerOptions o = options();
+    o.instant_play = false;
+    o.bot_delay_ms = 1.0;
+    LocalGameController c(o);
+    int seen = 0;
+    for (int step = 0; step < 400 && c.snapshot().phase != ControllerPhase::SessionOver; ++step) {
+        const TableSnapshot& s = c.snapshot();
+        for (const SeatSnapshot& seat : s.seats) {
+            if (!seat.last_action) continue;
+            ++seen;
+            EXPECT_EQ(s.phase == ControllerPhase::BotToAct || s.phase == ControllerPhase::HeroToAct, true);
+            // A bet, call or raise names no more than the chips in front of the seat.
+            const std::size_t digits = seat.last_action->find_first_of("0123456789");
+            if (digits != std::string::npos) {
+                EXPECT_LE(std::stoi(seat.last_action->substr(digits)), seat.street_bet);
+            }
+        }
+        if (s.phase == ControllerPhase::HeroToAct) {
+            ASSERT_TRUE(c.submit_hero_action(passive(s.legal)));
+        } else if (s.phase == ControllerPhase::HandComplete) {
+            for (const SeatSnapshot& seat : s.seats) EXPECT_FALSE(seat.last_action.has_value());
+            ASSERT_TRUE(c.next_hand());
+        } else {
+            c.tick(5.0);
+        }
+    }
+    EXPECT_GT(seen, 50);
+}
+
 // --- Solver mode -------------------------------------------------------------------
 
 namespace {

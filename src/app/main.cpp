@@ -25,6 +25,7 @@
 //                           or folded (Hero folds a hand that goes on; bots then pause)
 //   --reveal                With --auto-shove, reveal the bots' hands at the held screen
 //   --show-styles           Start with "Show styles" on (a random lineup's styles on its seats)
+//   --quiz                  Start in quiz mode
 //   --bot-delay MS          Start with this bot delay, to hold a "waiting" screen
 //   --advice TYPE           Start the "Advice:" selector on baseline, nit, station or maniac
 //   --hover X,Y             Hold the ImGui mouse at window point X,Y, to show a tooltip
@@ -65,6 +66,7 @@
 #include "app/screenshot.h"
 #include "app/setup_panel.h"
 #include "app/trainer_ui.h"
+#include "app/window_fit.h"
 #include "controller/local_game_controller.h"
 
 namespace {
@@ -134,6 +136,8 @@ struct Arguments {
     poker::Archetype advice = poker::Archetype::Baseline;
     std::optional<std::pair<double, double>> hover;
     std::optional<std::filesystem::path> screenshot;
+    bool quiz = false;
+    bool sized = false;  // --size was given
     int width = 1360;
     int height = 860;
     bool solver = false;
@@ -290,6 +294,8 @@ std::optional<Arguments> parse_arguments(int argc, char** argv) {
             arguments.auto_shove = true;
         } else if (arg == "--reveal") {
             arguments.reveal = true;
+        } else if (arg == "--quiz") {
+            arguments.quiz = true;
         } else if (arg == "--show-styles") {
             arguments.show_styles = true;
         } else if (arg == "--bot-delay" && i + 1 < argc) {
@@ -309,6 +315,7 @@ std::optional<Arguments> parse_arguments(int argc, char** argv) {
                 size->first != std::floor(size->first) || size->second != std::floor(size->second)) {
                 return std::nullopt;
             }
+            arguments.sized = true;
             arguments.width = static_cast<int>(size->first);
             arguments.height = static_cast<int>(size->second);
         } else if (arg == "--screenshot" && i + 1 < argc) {
@@ -367,21 +374,33 @@ int run(const Arguments& arguments) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
-    float scale_x = 1.0f;
-    float scale_y = 1.0f;
-    glfwGetMonitorContentScale(glfwGetPrimaryMonitor(), &scale_x, &scale_y);
-    const float scale = scale_x > 0.0f ? scale_x : 1.0f;
+    GLFWmonitor* monitor = glfwGetPrimaryMonitor();  // Null with no monitor connected
+    float content_scale = 1.0f;
+    std::optional<poker::WorkArea> work;
+    if (monitor) {
+        float scale_y = 1.0f;
+        glfwGetMonitorContentScale(monitor, &content_scale, &scale_y);
+        poker::WorkArea area;
+        glfwGetMonitorWorkarea(monitor, &area.x, &area.y, &area.width, &area.height);
+        work = area;
+    }
+    // --size is taken as given: it is for screenshots of an exact size.
+    const poker::WindowFit fit =
+        poker::fit_window(arguments.width, arguments.height, content_scale, arguments.sized ? std::nullopt : work);
+    const float scale = fit.scale;
 
-    GLFWwindow* window = glfwCreateWindow(static_cast<int>(static_cast<float>(arguments.width) * scale),
-                                          static_cast<int>(static_cast<float>(arguments.height) * scale),
-                                          "Poker Trainer", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(fit.width, fit.height, "Poker Trainer", nullptr, nullptr);
     if (!window) {
         glfwTerminate();
         report_fatal("Could not create a window with OpenGL 3.0.");
         return 1;
     }
-    glfwSetWindowSizeLimits(window, static_cast<int>(1180 * scale), static_cast<int>(760 * scale), GLFW_DONT_CARE,
-                            GLFW_DONT_CARE);
+    glfwSetWindowSizeLimits(window, fit.min_width, fit.min_height, GLFW_DONT_CARE, GLFW_DONT_CARE);
+    if (work && work->width > 0 && work->height > 0 && !arguments.sized) {
+        const int title_bar = static_cast<int>(static_cast<float>(poker::kTitleBarRoom) * content_scale);
+        glfwSetWindowPos(window, poker::centred(work->x, work->width, fit.width, 0),
+                         poker::centred(work->y, work->height, fit.height, title_bar));
+    }
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
 
@@ -474,6 +493,7 @@ int run(const Arguments& arguments) {
             if (arguments.show_styles) controller.set_show_bot_styles(true);
             poker::TrainerUi ui(controller, fonts, scale);
             ui.set_advice_focus(arguments.advice);
+            ui.set_quiz_mode(arguments.quiz);
 
             while (!last_frame) {
                 // The New Game screen stops the game clock and the bots behind it.
@@ -512,7 +532,7 @@ int run(const Arguments& arguments) {
 int main(int argc, char** argv) {
     const auto arguments = parse_arguments(argc, argv);
     if (!arguments) {
-        report_fatal("Usage: poker_trainer [--seed N] [--log-dir DIR] [--random-personalities on|off] [--settings PATH] [--mode freezeout|tournament] [--big-blind N] [--stack-bb N] [--level-hands N | --level-minutes N] [--preset standard|turbo|hyper] [--antes none|player|bb] [--skip-setup | --show-setup] [--exit-after-frames N] [--auto-shove] [--stop-on WHAT] [--reveal] [--show-styles] [--bot-delay MS] [--advice TYPE] [--hover X,Y] [--size WxH] [--screenshot PATH] [--solver] [--solver-budget MS] [--solver-tier off|river|turn|flop]");
+        report_fatal("Usage: poker_trainer [--seed N] [--log-dir DIR] [--random-personalities on|off] [--settings PATH] [--mode freezeout|tournament] [--big-blind N] [--stack-bb N] [--level-hands N | --level-minutes N] [--preset standard|turbo|hyper] [--antes none|player|bb] [--skip-setup | --show-setup] [--exit-after-frames N] [--auto-shove] [--stop-on WHAT] [--reveal] [--show-styles] [--quiz] [--bot-delay MS] [--advice TYPE] [--hover X,Y] [--size WxH] [--screenshot PATH] [--solver] [--solver-budget MS] [--solver-tier off|river|turn|flop]");
         return 2;
     }
     return run(*arguments);
