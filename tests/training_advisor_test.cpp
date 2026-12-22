@@ -254,6 +254,19 @@ TEST(Advisor, ACallOfAShortAllInBlindIsPricedOnWhatCanBeWon) {
     EXPECT_NE(hint.pot_odds_help.find("other 5 of the 10 come straight back"), std::string::npos) << hint.pot_odds_help;
 }
 
+TEST(Advisor, TwoShortAllInBlindsAreNotAFreeCall) {
+    GameConfig config;
+    config.first_button = 0;
+    config.hero_seat = std::nullopt;
+    config.stacks = std::array<int, kMaxSeats>{2000, 10, 20, 0, 0, 0};
+    GameEngine engine(config);
+    engine.start_hand();
+    ASSERT_EQ(engine.state().to_act, 0);
+    PlayerView view = engine.player_view(0);
+    view.own_hole = hole("7c", "2d");
+    EXPECT_EQ(TrainingAdvisor(1, kRollouts).analyze(view).action.type, ActionType::Fold);  // 20 into 30
+}
+
 TEST(Advisor, WeakTopPairFoldsToAHugeShoveButNotToAPotBet) {
     const std::array<Card, 5> board = board_of("Kd", "7c", "2h", "9c", "4s");
     for (const auto& [bet, folds] : {std::pair{200, false}, std::pair{1900, true}}) {

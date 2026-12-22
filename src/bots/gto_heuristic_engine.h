@@ -79,9 +79,9 @@ PotMath pot_math(const PlayerView& view);
 // Whether this seat called or raised preflop, so that it has more than a blind in.
 bool entered_preflop(const PlayerView& view, int seat);
 
-// Preflop with no raise and everyone else all in: a call closes the hand, for part of a
-// blind against a pot that already holds more. Even 32o has 32% against a random hand
-// and never pays more than 27%, so any two cards call.
+// Preflop with no raise, against one opponent all in for a blind or less, at pot odds any
+// two cards can call: that hand is random, and even 32o has 32% against it. Not against
+// two all-in blinds, where a third player pays up to 40% and weak hands fold.
 bool calls_all_in_blinds(const PlayerView& view);
 
 // A slice of the chips a call plays for, with the opponents who can win it. Excess

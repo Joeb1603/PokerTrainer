@@ -1636,6 +1636,25 @@ TEST(ShortBigBlind, OnlyTheChipsThatCanBeWonAreAtRisk) {
     }
 }
 
+TEST(ShortBigBlind, TwoAllInBlindsAreNotAFreeCall) {
+    // The button pays 20 into 30 against two random hands: 72o loses about 5 chips calling.
+    GameConfig config;
+    config.seed = 5;
+    config.first_button = 0;
+    config.hero_seat = std::nullopt;
+    config.stacks = std::array<int, kMaxSeats>{2000, 10, 20, 0, 0, 0};
+    GameEngine engine(config);
+    engine.start_hand();
+    ASSERT_EQ(engine.state().to_act, 0);
+    PlayerView view = engine.player_view(0);
+    view.own_hole = hole("7c", "2d");
+    EXPECT_DOUBLE_EQ(pot_math(view).pot_odds, 0.4);
+    EXPECT_FALSE(calls_all_in_blinds(view));
+    for (const BotKind kind : {BotKind::Nit, BotKind::Gto}) {
+        EXPECT_EQ(make_bot(kind, 9, kFastRollouts)->decide(view).type, ActionType::Fold) << bot_kind_name(kind);
+    }
+}
+
 TEST(ShortBigBlind, AFullBlindIsPricedAsBefore) {
     GameEngine engine = short_big_blind(2000);
     const PlayerView view = engine.player_view(*engine.state().to_act);

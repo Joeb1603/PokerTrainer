@@ -96,6 +96,7 @@ private:
     // Builds the five bots: the classic lineup, or a random one from lineup_rng_.
     void build_bots(bool random);
     void open_session();
+    void check_session_log();  // Notes or clears session_log_error_
     std::filesystem::path session_log_path() const;
     void begin_hand();
     void play_one_bot_action();
@@ -108,7 +109,7 @@ private:
     std::optional<int> hero_place(const SessionSummary& summary) const;
     void rebuild_snapshot();
     std::vector<std::string> build_action_log() const;
-    void note_log_failure(const std::exception& error) noexcept;
+    static void note_log_failure(std::optional<std::string>& log_error, const std::exception& error) noexcept;
     // Submits Hero's decision (a new key if `new_decision`), or cancels when there is
     // none, the mode is off or `solve` is false.
     void update_solver(bool new_decision, bool solve);
@@ -151,7 +152,8 @@ private:
     bool early_fold_armed_ = false;
     bool bots_revealed_ = false;
     bool show_styles_ = false;
-    std::optional<std::string> log_error_;
+    std::optional<std::string> hand_log_error_;     // Each stands until its own file works again
+    std::optional<std::string> session_log_error_;
 
     HardwareInfo hardware_;
     SolverTier solver_tier_ = SolverTier::Unavailable;

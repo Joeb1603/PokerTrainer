@@ -1047,6 +1047,26 @@ TEST_F(Controller, LoggingRecoversOnceTheFolderCanBeUsed) {
     EXPECT_EQ(read_json_lines(o.log_dir / "hand_history.jsonl").size(), 1u);
 }
 
+TEST_F(Controller, SessionLogErrorStaysUntilItsOwnFileRecovers) {
+    ControllerOptions o = options();
+    const fs::path blocked = o.log_dir / "session_summary.jsonl";
+    fs::create_directories(blocked);  // A folder where the file should be; the hand log is fine
+    LocalGameController c(o);
+    const auto fold_out = [&] { play_hand_out(c, [](const TableSnapshot& s) { return passive(s.legal); }); };
+    ASSERT_TRUE(c.snapshot().log_error.has_value());
+    fold_out();
+    EXPECT_EQ(read_json_lines(o.log_dir / "hand_history.jsonl").size(), 1u);
+    EXPECT_TRUE(c.snapshot().log_error.has_value());  // The hand was written; the session still can't be
+
+    fs::remove(blocked);
+    ASSERT_EQ(c.snapshot().phase, ControllerPhase::HandComplete);
+    ASSERT_TRUE(c.next_hand());
+    fold_out();
+    EXPECT_FALSE(c.snapshot().log_error.has_value());
+    c.new_session();
+    EXPECT_EQ(read_json_lines(blocked).size(), 1u);
+}
+
 TEST_F(Controller, SkipToHandEndNeedsAFoldAndKeepsTheHandTheSame) {
     // Two controllers on one seed: one watches the bots, the other skips.
     ControllerOptions a = options();

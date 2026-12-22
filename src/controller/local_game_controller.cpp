@@ -216,9 +216,9 @@ void LocalGameController::reset_clock() {
                           : TournamentClock();
 }
 
-void LocalGameController::note_log_failure(const std::exception& error) noexcept {
+void LocalGameController::note_log_failure(std::optional<std::string>& log_error, const std::exception& error) noexcept {
     try {
-        log_error_ = error.what();
+        log_error = error.what();
     } catch (...) {
     }
 }
@@ -231,12 +231,17 @@ void LocalGameController::open_session() {
     session_decisions_ = 0;
     session_as_advised_ = 0;
     session_mistake_list_.clear();
+    check_session_log();
+}
+
+void LocalGameController::check_session_log() {
     try {
-        // Opened now only so a bad folder is reported before a game is played;
+        // Opened only so a bad folder is reported before a game is played;
         // write_session_summary() opens its own.
         (void)SessionLogger(starting_stacks_, session_log_path());
+        session_log_error_.reset();
     } catch (const std::exception& error) {
-        note_log_failure(error);
+        note_log_failure(session_log_error_, error);
     }
 }
 
@@ -291,7 +296,7 @@ void LocalGameController::begin_hand() {
         try {
             hand_logger_.emplace(options_.log_dir / "hand_history.jsonl");
         } catch (const std::exception& error) {
-            note_log_failure(error);
+            note_log_failure(hand_log_error_, error);
         }
     }
     for (int seat = 0; seat < kMaxSeats; ++seat) hand_start_stacks_[at(seat)] = engine_.state().seats[at(seat)].stack;
@@ -469,11 +474,12 @@ void LocalGameController::on_hand_finished() {
     try {
         if (hand_logger_) {
             (void)hand_logger_->write_hand(engine_.state(), log_context(true));
-            log_error_.reset();  // Logging works, and any hands it had missed are written too
+            hand_log_error_.reset();  // Logging works, and any hands it had missed are written too
         }
     } catch (const std::exception& error) {
-        note_log_failure(error);
+        note_log_failure(hand_log_error_, error);
     }
+    if (session_log_error_) check_session_log();  // Its file can fail, and recover, on its own
 
     if (engine_.state().phase == GamePhase::SessionOver) write_session_summary();
 }
@@ -485,8 +491,9 @@ void LocalGameController::write_session_summary() noexcept {
         logger.record_hand_mistakes(session_mistake_list_);
         logger.write_session(engine_.session_summary(), log_context(false));
         session_written_ = true;  // Only now: a failure is tried again when the session is left
+        session_log_error_.reset();
     } catch (const std::exception& error) {
-        note_log_failure(error);
+        note_log_failure(session_log_error_, error);
     }
 }
 
@@ -591,7 +598,7 @@ void LocalGameController::rebuild_snapshot() {
     next.hand_mistakes = hand_mistakes_;
     next.hand_reviews = hand_reviews_;
     next.action_log = build_action_log();
-    next.log_error = log_error_;
+    next.log_error = hand_log_error_ ? hand_log_error_ : session_log_error_;
     next.solver = solver_panel_;
 
     if (state.phase == GamePhase::SessionOver) {

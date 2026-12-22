@@ -32,8 +32,8 @@ namespace poker {
 //                vs_three_bet_response, or, with no chips in by choice,
 //                cold_vs_three_bet_response. A 3-bet that commits uses
 //                vs_four_bet_response.
-//   All-in       With no raise and everyone else all in, calls (calls_all_in_blinds).
-//   blinds
+//   One all-in   At a price any hand can pay, calls (calls_all_in_blinds).
+//   blind
 //   Facing a     As the 3-bettor: vs_four_bet_ranges(Hero, 4-bettor), committing or
 //   4-bet        not, since the table is for the usual 4-bet, which commits at 100 BB.
 //                Anyone else, and every later raise, uses vs_four_bet_response.

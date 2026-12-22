@@ -275,15 +275,16 @@ bool entered_preflop(const PlayerView& view, int seat) {
 }
 
 bool calls_all_in_blinds(const PlayerView& view) {
+    constexpr double kAnyTwoPotOdds = 0.30;  // 32o has 32.3% against a random hand
     if (view.street != Street::Preflop || !view.legal.allows(ActionType::Call)) return false;
     if (count_preflop(view, ActionType::Raise) > 0) return false;
-    bool all_in = false;
+    int all_in = 0;
     for (int seat = 0; seat < kMaxSeats; ++seat) {
         if (seat == view.seat) continue;
         if (view.seats[seat].status == SeatStatus::Active) return false;
-        all_in = all_in || view.seats[seat].status == SeatStatus::AllIn;
+        if (view.seats[seat].status == SeatStatus::AllIn) ++all_in;
     }
-    return all_in;
+    return all_in == 1 && pot_math(view).pot_odds <= kAnyTwoPotOdds;
 }
 
 PotMath pot_math(const PlayerView& view) {

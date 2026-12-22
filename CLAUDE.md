@@ -226,7 +226,7 @@ ctest --test-dir build -C Release --output-on-failure -j 8
 - **Levels change only when a hand starts**, computed from hands started or time played, so a pause can skip levels; the last level lasts for ever.
 
 - **Golden pins** were re-pinned a second time for the bot changes above. They still show that everything else leaves the classic bots alone; re-pin them only for a deliberate change to how the bots play.
-- **A blind all in for less** is always called by a player whose own chips already cover it: the call is free, whatever its label says ("CALL 10" when 5 come back).
+- **One blind all in for less** is always called at pot odds of 30% or better (`calls_all_in_blinds`), as any hand has more than that against a random one. Against two all-in blinds the normal rules decide.
 
 ## 12. Known Limits
 
