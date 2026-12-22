@@ -138,6 +138,15 @@ Game modes (after `v1.2.0`, not yet released) is done. With the default setup (F
 - **App:** the settings file also keeps `game_setup`, saved when Start is pressed; game flags in section 9. Saves go through `update_app_settings`, which writes only the keys given, so the checkbox never replaces a `game_setup` this version can't read.
 - **Tools:** `advisor_matchup --stack-bb N --antes none|player|bb` plays short, ante hands.
 
+Review fixes (after `v1.2.0`, not yet released) are done. What they changed:
+- **Quiz mode** (sidebar checkbox, dev flag `--quiz`): hides the advice, Play GTO and the solver until Hero acts, then lists `TableSnapshot::hand_reviews` (`review_hero_decision`, judged on Baseline `base_ev` like mistakes) and a session score (`SessionStats::decisions`, `decisions_as_advised`). It changes nothing in the logs.
+- **Table:** `IGameController::skip_to_hand_end()` ("Skip to Result", or Space, once Hero has folded), `SeatSnapshot::last_action`, stacks in BB, and keys F, C, R, 1-4 and G.
+- **Misclicks:** a double-click's second click is ignored when a different button has moved under it (`click_was_meant`), and keys wait 0.25 s after the buttons change (`kKeyGuardSeconds`).
+- **Window:** `src/app/window_fit` cuts the window and the UI scale to the monitor's work area. `--size` is taken as given.
+- **Logs:** a hand whose write fails is kept and written later (`HandLogger::unwritten_`), a torn last line gets its own newline, and the session line counts every flagged mistake.
+- **Bots, advisor and range model:** `cold_vs_three_bet_response` for a player who has neither called nor raised preflop; `pot_math` and `pot_layers` price a call on the chips that can be won (`contested_call`); `calls_all_in_blinds`; overbets above a pot are read as more and more value (`bet_breakdown_at`). The GTO bot slowplays 25% of its very strong hands (`kGtoSlowplayFreq`) and defends overbets at MDF (`defends_overbets_at_mdf`); WildGTO and the Shifter inherit both. See "After v1.2.0: review fixes" in the decision log.
+- **CI:** `.github/workflows/ci.yml` builds and tests pull requests and pushes to `main` (Linux Release and Debug, Windows Release). `THIRD_PARTY_NOTICES.md` is attached to releases; update it when a dependency's version changes.
+
 ## 9. Build and Test
 
 Uses the "Visual Studio 18 2026" generator, x64, in `build/`:
@@ -167,7 +176,7 @@ ctest --test-dir build -C Release --output-on-failure -j 8
   - To release: write and push the notes file first, then run once with "publish" off to check, then again with it on.
   - The GitHub tools available to Claude can't create a release directly, but they can trigger this workflow and read its logs.
 - Windowless UI tests are in `tests/trainer_ui_test.cpp`. They inject ImGui input at fixed coordinates, so layout changes mean updating those constants. The New Game screen's controls are found by name instead (`SetupPanel::rects`), which are recorded only after `set_record_rects(true)`; the test fixture turns that on.
-- `main.cpp` has developer flags for reaching rare screens: `--seed`, `--log-dir`, `--exit-after-frames`, `--auto-shove`, `--stop-on live-side-pot|side-pot|showdown|flop|bust|folded`, `--reveal`, `--show-styles`, `--bot-delay MS`, `--solver`, `--solver-budget MS`, `--solver-tier off|river|turn|flop`. `folded` has Hero fold a hand that goes on, then pauses the bots.
+- `main.cpp` has developer flags for reaching rare screens: `--seed`, `--log-dir`, `--exit-after-frames`, `--auto-shove`, `--stop-on live-side-pot|side-pot|showdown|flop|bust|folded`, `--reveal`, `--show-styles`, `--quiz`, `--bot-delay MS`, `--solver`, `--solver-budget MS`, `--solver-tier off|river|turn|flop`. `folded` has Hero fold a hand that goes on, then pauses the bots.
 - User-facing flags: `--random-personalities on|off` (sets the option for one run without saving it) and `--settings PATH` (the settings file; default `poker_trainer_settings.json` in the working folder). Pass `--settings` when running the app from a tool, so a run never writes into the repo.
 - Game flags, for one run without saving: `--mode freezeout|tournament`, `--big-blind N`, `--stack-bb N`, `--level-hands N` or `--level-minutes N`, `--preset standard|turbo|hyper`, `--antes none|player|bb`. The New Game screen opens first unless `--skip-setup`, `--exit-after-frames`, `--auto-shove`, `--stop-on` or `--screenshot` is given; `--show-setup` opens it anyway (for screenshots of it). Closing the window on it quits without starting a session. A flag value that `validate()` rejects is shown there as the problem, or stops the app when the screen is skipped. The settings file changes only when the player presses Start (the whole screen) or toggles the sidebar checkbox (that option alone).
 - More developer flags for reviewing the UI: `--advice baseline|nit|station|maniac` (initial "Advice:" choice), `--hover X,Y` (holds the ImGui mouse there, for tooltips), `--size WxH` (window size, at least 1180x760), and `--screenshot PATH` (saves the last frame as a PNG, with `--exit-after-frames` or on close; works under `xvfb-run` on Linux).
@@ -199,7 +208,7 @@ ctest --test-dir build -C Release --output-on-failure -j 8
 - **`ev` and `base_ev`:** `ev` includes the fit adjustment, so the advice is the highest listed option. `base_ev` is the model alone, and hero mistakes are judged on it, with a 1 BB threshold.
 - **Baseline is the judge:** the snapshot's `hint` is the Baseline advice, with the type lines in `hint.versus`. Mistakes and the JSONL are judged on Baseline `base_ev` only, whatever "Advice:" shows and whether solver mode is on. Solver mode must leave the logs byte-identical (`Controller.SolverDoesNotChangeMistakesOrLogs`).
 - **Size rule limits:** fit must never turn a check, call or fold into a bet. All-in is chosen only within 1.5 pots, or when it's the only raise left. Preflop, all-in is also advised with an effective stack of 15 BB or less (push/fold).
-- **Bots stay on random-hand equity:** per section 4, with `bet_pressure`, and they use the bots' charts (`chart_response`, `vs_open_ranges`), which `VsReraises.BotsChartsUnchanged` pins. The advisor's positional and vs-open charts are advisor-only. The bots are also the fixed testbed for the type lines.
+- **Bots stay on random-hand equity:** per section 4, with `bet_pressure`, and they use the bots' charts (`chart_response`, `vs_open_ranges`), which `VsReraises.BotsChartsUnchanged` pins. The cold answer to a 3-bet (`cold_vs_three_bet_response`) is shared by the bots, the advisor and the range model. The advisor's positional and vs-open charts are advisor-only. The bots are also the fixed testbed for the type lines.
 - **`implied` is 0 preflop:** it made the smallest or largest size win; the chart prior stands in for later streets.
 - **Baseline parameters** (continue_mult 0.85, value_bet_top 0.28, bluff_mult 1.2) were tuned once on the river bench, with the turn bench as holdout. Don't retune on the same bench without a new holdout.
 - **Play GTO** plays the selected "Advice:" line. It plays the solver's most frequent action (ties to the cheaper) only when the solve is Done, Advice is Baseline, the advisor is shown and the exploitability is within 3× the tree's target (`solve_is_usable`).
@@ -216,6 +225,9 @@ ctest --test-dir build -C Release --output-on-failure -j 8
 - **Antes are dead money outside `total_bet`:** player code that needs them uses `ante_posted` or `PlayerView::dead_money()`. The posting order is per-player antes, then the blinds, then a big-blind ante from what the big blind has left (TDA). The blind seats are chosen before any ante, so heads-up detection is unchanged.
 - **Levels change only when a hand starts**, computed from hands started or time played, so a pause can skip levels; the last level lasts for ever.
 
+- **Golden pins** were re-pinned a second time for the bot changes above. They still show that everything else leaves the classic bots alone; re-pin them only for a deliberate change to how the bots play.
+- **A blind all in for less** is always called by a player whose own chips already cover it: the call is free, whatever its label says ("CALL 10" when 5 come back).
+
 ## 12. Known Limits
 
 - Real mouse and keyboard input through GLFW has not been tested end to end, only injected ImGui input and developer autoplay.
@@ -223,6 +235,8 @@ ctest --test-dir build -C Release --output-on-failure -j 8
 - Fold Early has effectively no cancel window, because bots finish acting within a frame of arming it.
 - The sizing distribution is measured only for heads-up spots with no bet to face.
 - New Session opens the New Game screen, whose Cancel keeps the game going; Start ends the game even mid-hand. Quitting mid-hand can make the summary's `hands` count one higher than the logged hands.
+- The window fit was checked under Xvfb at 100-175% scale and on a 1366x768 screen, not on Windows.
+- The overbet rule in the range model, the GTO bot's 25% slowplay and its overbet defence are judgement: no bench has a bet above a pot.
 - **Random personalities:** the archetypes' numbers are judgement, checked only for being distinct (`TableReport.DISABLED_PoolStats`), not tuned or benchmarked against the solver. The Tilter measures its loss between hands it acts in, so a walk in the big blind folds into the next comparison. The golden hashes are pinned for libstdc++ only (the classic bots draw through library-defined distributions), so on MSVC the tests print the hash and skip. Saving the setting from a real checkbox click has been checked only through the injected-input UI test and the settings tests, not end to end.
 - **Windows:** the release workflow builds the upgrade with MSVC `/W4` with zero warnings in project code, and passes all 495 tests in Release and Debug on `windows-latest`.
   - Those tests also call `GlobalMemoryStatusEx`, in `Hardware.DetectReturnsSomethingSane`.
